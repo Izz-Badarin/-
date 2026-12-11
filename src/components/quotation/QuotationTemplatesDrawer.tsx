@@ -1,6 +1,16 @@
-import React, { useState } from 'react';
-import { BookmarkPlus, CheckCircle2, Layers, Sparkles, Trash2 } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
 import {
+  BookmarkPlus,
+  CheckCircle2,
+  Layers,
+  Search,
+  Sparkles,
+  Trash2,
+  Wrench,
+  X,
+} from 'lucide-react';
+import {
+  Product,
   QuotationExtraCharges,
   QuotationItem,
   QuotationProductGroup,
@@ -9,11 +19,16 @@ import {
 import {
   computeQuotationTotals,
   deleteQuotationTemplate,
+  instantiateQuotationBundle,
   loadQuotationTemplates,
   saveQuotationTemplate,
+  sumQuotationExtraCharges,
 } from '../../services/quotationWorkflow';
 
 interface QuotationTemplatesDrawerProps {
+  products?: Product[];
+  currentProjectName?: string;
+  currentSystemDescription?: string;
   currentItems: QuotationItem[];
   currentGroups: QuotationProductGroup[];
   currentExtraCharges: QuotationExtraCharges;
@@ -29,7 +44,62 @@ interface QuotationTemplatesDrawerProps {
   onNotify: (msg: string) => void;
 }
 
+type TemplateCategoryFilter = 'all' | NonNullable<QuotationTemplateBundle['category']>;
+
+const CATEGORY_FILTERS: Array<{ id: TemplateCategoryFilter; label: string }> = [
+  { id: 'all', label: 'الكل' },
+  { id: 'off-grid', label: 'أوف-جريد' },
+  { id: 'residential', label: 'منزلي' },
+  { id: 'hybrid', label: 'فلل وهجين' },
+  { id: 'commercial', label: 'تجاري 3 فاز' },
+  { id: 'industrial', label: 'صناعي HV' },
+  { id: 'agricultural', label: 'زراعي' },
+  { id: 'protection', label: 'حماية وتوسعة' },
+  { id: 'custom', label: 'مخصصة' },
+];
+
+const CATEGORY_BADGE_MAP: Record<
+  NonNullable<QuotationTemplateBundle['category']>,
+  { label: string; cls: string }
+> = {
+  'off-grid': {
+    label: 'أوف-جريد',
+    cls: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
+  },
+  residential: {
+    label: 'منزلي',
+    cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
+  },
+  hybrid: {
+    label: 'فلل وهجين',
+    cls: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
+  },
+  commercial: {
+    label: 'تجاري',
+    cls: 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30',
+  },
+  industrial: {
+    label: 'صناعي HV',
+    cls: 'bg-purple-500/15 text-purple-300 border-purple-500/30',
+  },
+  agricultural: {
+    label: 'زراعي',
+    cls: 'bg-lime-500/15 text-lime-300 border-lime-500/30',
+  },
+  protection: {
+    label: 'حماية وتوسعة',
+    cls: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30',
+  },
+  custom: {
+    label: 'مخصص',
+    cls: 'bg-slate-700/60 text-slate-200 border-slate-600',
+  },
+};
+
 export const QuotationTemplatesDrawer: React.FC<QuotationTemplatesDrawerProps> = ({
+  products,
+  currentProjectName,
+  currentSystemDescription,
   currentItems,
   currentGroups,
   currentExtraCharges,
@@ -47,9 +117,36 @@ export const QuotationTemplatesDrawer: React.FC<QuotationTemplatesDrawerProps> =
   const [templates, setTemplates] = useState<QuotationTemplateBundle[]>(() =>
     loadQuotationTemplates()
   );
+  const [categoryFilter, setCategoryFilter] = useState<TemplateCategoryFilter>('all');
+  const [searchQuery, setSearchQuery] = useState('');
   const [newTplName, setNewTplName] = useState('');
   const [newTplDesc, setNewTplDesc] = useState('');
+  const [newTplCat, setNewTplCat] = useState<NonNullable<QuotationTemplateBundle['category']>>('custom');
   const [showSaveForm, setShowSaveForm] = useState(false);
+
+  const categoryCounts = useMemo(() => {
+    const counts: Record<string, number> = { all: templates.length };
+    for (const tpl of templates) {
+      const cat = tpl.category || 'custom';
+      counts[cat] = (counts[cat] || 0) + 1;
+    }
+    return counts;
+  }, [templates]);
+
+  const filteredTemplates = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return templates.filter((tpl) => {
+      if (categoryFilter !== 'all' && (tpl.category || 'custom') !== categoryFilter) {
+        return false;
+      }
+      if (!q) return true;
+      const itemText = tpl.items
+        .map((it) => `${it.name} ${it.sku || ''} ${it.brand || ''} ${it.model || ''}`)
+        .join(' ');
+      const haystack = `${tpl.name} ${tpl.description || ''} ${tpl.defaultProjectName || ''} ${itemText}`.toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [templates, categoryFilter, searchQuery]);
 
   const handleSaveCurrentAsTemplate = (e: React.FormEvent) => {
     e.preventDefault();
@@ -61,7 +158,9 @@ export const QuotationTemplatesDrawer: React.FC<QuotationTemplatesDrawerProps> =
       id: `qtpl-${Date.now()}`,
       name: cleanName,
       description: newTplDesc.trim() || `${currentItems.length} بنود محفوظة`,
-      category: 'custom',
+      category: newTplCat,
+      defaultProjectName: currentProjectName?.trim() || cleanName,
+      systemDescription: currentSystemDescription?.trim() || undefined,
       groups: currentGroups,
       items: currentItems,
       extraCharges: currentExtraCharges,
@@ -77,6 +176,7 @@ export const QuotationTemplatesDrawer: React.FC<QuotationTemplatesDrawerProps> =
     setTemplates(nextList);
     setNewTplName('');
     setNewTplDesc('');
+    setNewTplCat('custom');
     setShowSaveForm(false);
     onNotify(`تم حفظ قالب العرض «${cleanName}» لإعادة الاستخدام السريع.`);
   };
@@ -93,10 +193,10 @@ export const QuotationTemplatesDrawer: React.FC<QuotationTemplatesDrawerProps> =
         <div>
           <h4 className="font-black text-white flex items-center gap-1.5">
             <Sparkles className="w-4 h-4 text-amber-400" />
-            <span>قوالب وباقات العروض القابلة لإعادة الاستخدام</span>
+            <span>قوالب وباقات العروض الجاهزة ({templates.length})</span>
           </h4>
           <p className="text-[11px] text-slate-400">
-            طبّق أي باقة كاملة بمجموعاتها وبنودها بضغطة واحدة، أو احفظ العرض الحالي كقالب جديد.
+            أنظمة متكاملة من أصناف المستودع الفعلي، طبّق أي باقة بضغطة واحدة أو احفظ العرض الحالي كقالب.
           </p>
         </div>
 
@@ -124,13 +224,31 @@ export const QuotationTemplatesDrawer: React.FC<QuotationTemplatesDrawerProps> =
             placeholder="اسم القالب الجديد (مثلاً: باقة مصنع 25kW مع حماية كاملة)"
             className="w-full min-h-[38px] bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white"
           />
-          <input
-            type="text"
-            value={newTplDesc}
-            onChange={(e) => setNewTplDesc(e.target.value)}
-            placeholder="وصف مختصر للقالب (اختياري)"
-            className="w-full min-h-[36px] bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1 text-slate-300"
-          />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <input
+              type="text"
+              value={newTplDesc}
+              onChange={(e) => setNewTplDesc(e.target.value)}
+              placeholder="وصف مختصر للقالب (اختياري)"
+              className="w-full min-h-[36px] bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1 text-slate-300"
+            />
+            <select
+              value={newTplCat}
+              onChange={(e) =>
+                setNewTplCat(e.target.value as NonNullable<QuotationTemplateBundle['category']>)
+              }
+              className="w-full min-h-[36px] bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1 text-slate-200"
+            >
+              <option value="custom">التصنيف: مخصص</option>
+              <option value="off-grid">أوف-جريد</option>
+              <option value="residential">منزلي هجين</option>
+              <option value="hybrid">فلل وهجين متقدم</option>
+              <option value="commercial">تجاري 3 فاز</option>
+              <option value="industrial">صناعي HV</option>
+              <option value="agricultural">زراعي</option>
+              <option value="protection">حماية وتوسعة</option>
+            </select>
+          </div>
           <div className="flex justify-end gap-2">
             <button
               type="button"
@@ -149,66 +267,162 @@ export const QuotationTemplatesDrawer: React.FC<QuotationTemplatesDrawerProps> =
         </form>
       )}
 
-      <div className="space-y-2 max-h-[380px] overflow-y-auto pr-0.5">
-        {templates.map((tpl) => {
-          const calc = computeQuotationTotals(
-            tpl.items,
-            tpl.discount || 0,
-            tpl.taxMode || 'inclusive',
-            vatRate,
-            0,
-            tpl.groups
-          );
-
-          return (
-            <div
-              key={tpl.id}
-              className="rounded-xl border border-slate-800 hover:border-amber-500/45 bg-slate-950/90 p-3 space-y-2 transition"
+      {/* Search & Category Filter Bar */}
+      <div className="space-y-2">
+        <div className="relative">
+          <Search className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="ابحث بالقدرة (5kW، 30kW)، اسم الصنف، أو Deye / Jinko..."
+            className="w-full min-h-[38px] bg-slate-950 border border-slate-800 focus:border-amber-500/60 rounded-xl pr-8 pl-8 py-1.5 text-white placeholder:text-slate-500 outline-none"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              aria-label="مسح البحث"
+              className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white p-0.5"
             >
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="font-black text-white text-xs leading-snug">{tpl.name}</div>
-                  {tpl.description && (
-                    <div className="text-[11px] text-slate-400 mt-0.5 line-clamp-2">
-                      {tpl.description}
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+
+        <div className="flex flex-wrap gap-1.5">
+          {CATEGORY_FILTERS.map((cat) => {
+            const count = categoryCounts[cat.id] || 0;
+            if (cat.id !== 'all' && count === 0) return null;
+            const active = categoryFilter === cat.id;
+            return (
+              <button
+                key={cat.id}
+                type="button"
+                onClick={() => setCategoryFilter(cat.id)}
+                className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold transition ${
+                  active
+                    ? 'bg-amber-500 text-slate-950 border-amber-400'
+                    : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-600'
+                }`}
+              >
+                {cat.label} ({count})
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Templates List */}
+      <div className="space-y-2 max-h-[380px] overflow-y-auto pr-0.5">
+        {filteredTemplates.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-slate-800 bg-slate-950/60 p-5 text-center text-slate-400">
+            لا توجد قوالب مطابقة للبحث أو التصنيف المحدد.
+          </div>
+        ) : (
+          filteredTemplates.map((tpl) => {
+            const hydrated = instantiateQuotationBundle(tpl, products);
+            const extrasTotal = sumQuotationExtraCharges(hydrated.extraCharges);
+            const calc = computeQuotationTotals(
+              hydrated.items,
+              hydrated.discount || 0,
+              hydrated.taxMode || 'inclusive',
+              vatRate,
+              extrasTotal,
+              hydrated.groups
+            );
+            const catKey = tpl.category || 'custom';
+            const catMeta = CATEGORY_BADGE_MAP[catKey] || CATEGORY_BADGE_MAP.custom;
+
+            const topEquipment = hydrated.items
+              .slice(0, 3)
+              .map((it) => `${it.qty}× ${it.model || it.name.split(' - ')[0]}`);
+
+            return (
+              <div
+                key={tpl.id}
+                className="rounded-xl border border-slate-800 hover:border-amber-500/45 bg-slate-950/90 p-3 space-y-2 transition"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span
+                        className={`px-2 py-0.5 rounded-md border text-[10px] font-bold ${catMeta.cls}`}
+                      >
+                        {catMeta.label}
+                      </span>
+                      <span className="text-[10px] text-slate-500">
+                        {hydrated.taxMode === 'exclusive'
+                          ? 'قبل الضريبة'
+                          : hydrated.taxMode === 'none'
+                            ? 'معفى'
+                            : 'شامل الضريبة'}
+                      </span>
                     </div>
+                    <div className="font-black text-white text-xs leading-snug">{tpl.name}</div>
+                    {tpl.description && (
+                      <div className="text-[11px] text-slate-400 line-clamp-2">
+                        {tpl.description}
+                      </div>
+                    )}
+                  </div>
+                  {!tpl.isBuiltIn && (
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteCustomTemplate(tpl.id, tpl.name)}
+                      className="p-1.5 rounded-lg bg-rose-500/10 text-rose-400 hover:bg-rose-500/20 shrink-0"
+                      title="حذف القالب"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
                   )}
                 </div>
-                {!tpl.isBuiltIn && (
-                  <button
-                    type="button"
-                    onClick={() => handleDeleteCustomTemplate(tpl.id, tpl.name)}
-                    className="p-1.5 rounded-lg bg-rose-500/10 text-rose-400 hover:bg-rose-500/20 shrink-0"
-                    title="حذف القالب"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                <div className="flex items-center gap-2 text-slate-400 font-mono">
-                  <span className="inline-flex items-center gap-1">
-                    <Layers className="w-3 h-3 text-amber-400" />
-                    {tpl.groups.length} مجموعات · {tpl.items.length} بنود
-                  </span>
-                  <span className="text-emerald-400 font-bold tabular-nums">
-                    {formatMoney(calc.totalAmount)}
-                  </span>
+                {/* Key equipment highlights */}
+                <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-300">
+                  {topEquipment.map((label, idx) => (
+                    <span
+                      key={idx}
+                      className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 truncate max-w-[190px]"
+                    >
+                      {label}
+                    </span>
+                  ))}
+                  {hydrated.items.length > 3 && (
+                    <span className="text-slate-500">+{hydrated.items.length - 3} أصناف</span>
+                  )}
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => onApplyTemplate(tpl)}
-                  className="min-h-[34px] px-3 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-black flex items-center gap-1 transition"
-                >
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  <span>تطبيق الباقة</span>
-                </button>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] pt-1 border-t border-slate-800/70">
+                  <div className="flex flex-wrap items-center gap-2 text-slate-400 font-mono">
+                    <span className="inline-flex items-center gap-1">
+                      <Layers className="w-3 h-3 text-amber-400" />
+                      {tpl.groups.length} مجموعات · {tpl.items.length} بنود
+                    </span>
+                    {extrasTotal > 0 && (
+                      <span className="inline-flex items-center gap-1 text-slate-400">
+                        <Wrench className="w-3 h-3 text-sky-400" />
+                        تركيب: {formatMoney(extrasTotal)}
+                      </span>
+                    )}
+                    <span className="text-emerald-400 font-bold tabular-nums">
+                      {formatMoney(calc.totalAmount)}
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => onApplyTemplate(tpl)}
+                    className="min-h-[34px] px-3 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-black flex items-center gap-1 transition"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>تطبيق الباقة</span>
+                  </button>
+                </div>
               </div>
-            </div>
-          );
-        })}
+            );
+          })
+        )}
       </div>
     </div>
   );

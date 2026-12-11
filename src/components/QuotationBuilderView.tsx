@@ -1918,7 +1918,7 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
   };
 
   const handleApplyTemplateBundle = (bundle: QuotationTemplateBundle) => {
-    const inst = instantiateQuotationBundle(bundle);
+    const inst = instantiateQuotationBundle(bundle, products, reservedByProductId);
     setGroups(inst.groups);
     setItems(inst.items);
     if (inst.extraCharges) {
@@ -1930,11 +1930,24 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
     if (inst.deliveryTerms) setDeliveryTerms(inst.deliveryTerms);
     if (inst.warrantyTerms) setWarrantyTerms(inst.warrantyTerms);
     if (inst.notes) setNotes(inst.notes);
+    if (inst.defaultProjectName || bundle.name) {
+      setProjectName((prev) => (prev.trim() ? prev : inst.defaultProjectName || bundle.name));
+    }
+    if (inst.systemDescription) {
+      setSystemDescription((prev) => (prev.trim() ? prev : inst.systemDescription || ''));
+    }
     setPricingMode('sell_prices');
     setIsComparisonOffer(false);
     setCatalogTargetGroupId(inst.groups[0]?.id || '');
     setMobileCatalogOpen(false);
-    showToast(`تم تطبيق قالب «${bundle.name}» (${inst.groups.length} مجموعات، ${inst.items.length} بنود).`);
+    const shortageCount = inst.items.filter(
+      (it) => it.status === 'out_of_stock' || it.status === 'low_stock'
+    ).length;
+    showToast(
+      shortageCount > 0
+        ? `تم تطبيق قالب «${bundle.name}» (${inst.groups.length} مجموعات، ${inst.items.length} بنود) — تنبيه: ${shortageCount} أصناف كميتها أعلى من المتاح حالياً بالمستودع.`
+        : `تم تطبيق قالب «${bundle.name}» (${inst.groups.length} مجموعات، ${inst.items.length} بنود).`
+    );
   };
 
   const handleSwapItemProduct = (idx: number, newProductId: string) => {
@@ -3752,6 +3765,9 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
                   ) : (
                     <div className="space-y-4 max-h-[600px] overflow-y-auto pr-0.5">
                       <QuotationTemplatesDrawer
+                        products={products}
+                        currentProjectName={projectName}
+                        currentSystemDescription={systemDescription}
                         currentItems={items}
                         currentGroups={groups}
                         currentExtraCharges={extraCharges}
@@ -5172,6 +5188,9 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
                     </>
                   ) : (
                     <QuotationTemplatesDrawer
+                      products={products}
+                      currentProjectName={projectName}
+                      currentSystemDescription={systemDescription}
                       currentItems={items}
                       currentGroups={groups}
                       currentExtraCharges={extraCharges}

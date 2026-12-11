@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as XLSX from 'xlsx';
 import {
+  BUILTIN_QUOTATION_BUNDLES,
   buildContractDraftFromQuotation,
   canConvertQuotationToContract,
   computeGroupFinancials,
@@ -10,9 +11,12 @@ import {
   convertIlsCurrencyAmount,
   generateUniqueQuotationNumber,
   getEffectiveQuotationStatus,
+  instantiateQuotationBundle,
   isQuotationLockedForDirectEdit,
   resolveQuotationFinancials,
+  sumQuotationExtraCharges,
 } from '../src/services/quotationWorkflow.js';
+import { initialProducts } from '../src/mockData.js';
 import {
   computeReservedQtyByProductId,
   getProductAvailability,
@@ -441,4 +445,76 @@ test('computeReservedQtyByProductId & getProductAvailability compute physical mi
   const fullAvail = getProductAvailability(products[0], reservedExcluded);
   assert.equal(fullAvail.availableQty, 30);
   assert.equal(fullAvail.tier, 'available');
+});
+
+test('BUILTIN_QUOTATION_BUNDLES cover diverse solar categories and reference real catalog products', () => {
+  const catalogById = new Map(initialProducts.map((p) => [p.id, p]));
+  const categories = new Set(BUILTIN_QUOTATION_BUNDLES.map((b) => b.category));
+
+  assert.ok(BUILTIN_QUOTATION_BUNDLES.length >= 12);
+  for (const requiredCat of ['off-grid', 'residential', 'hybrid', 'commercial', 'industrial', 'agricultural', 'protection'] as const) {
+    assert.ok(categories.has(requiredCat), `Missing template category: ${requiredCat}`);
+  }
+
+  for (const bundle of BUILTIN_QUOTATION_BUNDLES) {
+    assert.ok(bundle.groups.length >= 2, `${bundle.id} should have at least 2 groups`);
+    assert.ok(bundle.items.length >= 5, `${bundle.id} should have at least 5 items`);
+    const groupIds = new Set(bundle.groups.map((g) => g.id));
+
+    for (const item of bundle.items) {
+      assert.equal(item.isCustom, false, `${bundle.id} item ${item.productId} must link to catalog`);
+      const catalogProd = catalogById.get(item.productId);
+      assert.ok(catalogProd, `Catalog product not found: ${item.productId}`);
+      assert.ok(item.qty > 0);
+      assert.ok(item.price > 0);
+      assert.equal(item.sku, catalogProd.sku);
+      assert.ok(item.groupId && groupIds.has(item.groupId), `Invalid groupId on ${item.productId}`);
+    }
+
+    const extras = sumQuotationExtraCharges(bundle.extraCharges);
+    const totals = computeQuotationTotals(
+      bundle.items,
+      bundle.discount || 0,
+      bundle.taxMode || 'inclusive',
+      16,
+      extras,
+      bundle.groups
+    );
+    assert.ok(totals.totalAmount > extras, `${bundle.id} totalAmount should exceed extras`);
+  }
+});
+
+test('instantiateQuotationBundle remaps groupIds and syncs live catalog prices and stock status', () => {
+  const bundle = BUILTIN_QUOTATION_BUNDLES.find((b) => b.id === 'bundle-home-5kw-sef5');
+  assert.ok(bundle);
+
+  const liveProducts: Product[] = initialProducts.map((p) => {
+    if (p.id === 'mts-inv-5k') {
+      return { ...p, sellingPrice: 1400, costPrice: 1150, stockQty: 1 };
+    }
+    if (p.id === 'mts-pan-jasolar-595') {
+      return { ...p, sellingPrice: 330, stockQty: 5 };
+    }
+    return p;
+  });
+
+  const inst = instantiateQuotationBundle(bundle, liveProducts, { 'mts-inv-5k': 1 });
+  const originalGroupIds = new Set(bundle.groups.map((g) => g.id));
+  const newGroupIds = new Set(inst.groups.map((g) => g.id));
+
+  for (const gId of newGroupIds) {
+    assert.equal(originalGroupIds.has(gId), false, 'Instantiated groupIds must be fresh');
+  }
+
+  const inv = inst.items.find((it) => it.productId === 'mts-inv-5k');
+  assert.ok(inv);
+  assert.equal(inv.price, 1400);
+  assert.equal(inv.costPriceSnapshot, 1150);
+  assert.equal(inv.status, 'out_of_stock');
+
+  const panel = inst.items.find((it) => it.productId === 'mts-pan-jasolar-595');
+  assert.ok(panel);
+  assert.equal(panel.price, 330);
+  assert.equal(panel.status, 'low_stock');
+  assert.ok(panel.groupId && newGroupIds.has(panel.groupId));
 });

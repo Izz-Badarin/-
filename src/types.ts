@@ -485,7 +485,17 @@ export interface QuotationTemplateBundle {
   id: string;
   name: string;
   description?: string;
-  category?: 'residential' | 'commercial' | 'agricultural' | 'hybrid' | 'custom';
+  category?:
+    | 'off-grid'
+    | 'residential'
+    | 'hybrid'
+    | 'commercial'
+    | 'industrial'
+    | 'agricultural'
+    | 'protection'
+    | 'custom';
+  defaultProjectName?: string;
+  systemDescription?: string;
   isBuiltIn?: boolean;
   groups: QuotationProductGroup[];
   items: QuotationItem[];
