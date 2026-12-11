@@ -1,0 +1,6 @@
+{
+  "name": "الروافد للطاقة الشمسية - نظام ERP المحاسبي",
+  "description": "تطبيق إدارة المشاريع، المخازن، والمحاسبة المتخصص لشركة الروافد للطاقة الشمسية",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

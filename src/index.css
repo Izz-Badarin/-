@@ -1,0 +1,709 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  html,
+  body {
+    overflow-x: clip;
+    max-width: 100%;
+  }
+
+  body {
+    font-family: 'Cairo', system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  button,
+  a,
+  select,
+  input,
+  textarea {
+    transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--t-accent, #f59e0b);
+    outline-offset: 2px;
+  }
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Custom Sleek Scrollbar */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.28);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.48);
+}
+
+/* =========================================================
+   MULTI-THEME SYSTEM (Light Mode Default + Full Palette Switching)
+   ========================================================= */
+:root,
+[data-theme="light"] {
+  --t-bg: #f3f5f8;
+  --t-bg-grad: linear-gradient(135deg, #f3f5f8 0%, #f8fafc 55%, #eceff4 100%);
+  --t-surface: #ffffff;
+  --t-surface-90: rgba(255, 255, 255, 0.98);
+  --t-surface-deep: #f7f9fc;
+  --t-surface-deep-soft: rgba(244, 246, 249, 0.96);
+  --t-surface-hover: #eaeff5;
+  --t-border: #cbd5e1;
+  --t-border-subtle: #dbe3ee;
+  --t-accent: #f37021;
+  --t-accent-strong: #d95d14;
+  --t-accent-text: #06294e;
+  --t-accent-soft: rgba(6, 41, 78, 0.09);
+  --t-accent-border: rgba(6, 41, 78, 0.25);
+  --t-on-accent: #ffffff;
+  --t-text: #0b1c33;
+  --t-text-secondary: #1e293b;
+  --t-text-muted: #475569;
+}
+
+[data-theme="slate"] {
+  --t-bg: #020617;
+  --t-bg-grad: linear-gradient(135deg, #020617 0%, #0f172a 50%, #020617 100%);
+  --t-surface: #0f172a;
+  --t-surface-90: rgba(15, 23, 42, 0.92);
+  --t-surface-deep: #020617;
+  --t-surface-deep-soft: rgba(2, 6, 23, 0.72);
+  --t-surface-hover: #1e293b;
+  --t-border: #1e293b;
+  --t-border-subtle: #334155;
+  --t-accent: #f59e0b;
+  --t-accent-strong: #d97706;
+  --t-accent-text: #fbbf24;
+  --t-accent-soft: rgba(245, 158, 11, 0.14);
+  --t-accent-border: rgba(245, 158, 11, 0.35);
+  --t-on-accent: #020617;
+  --t-text: #f8fafc;
+  --t-text-secondary: #cbd5e1;
+  --t-text-muted: #94a3b8;
+}
+
+[data-theme="rawafid"] {
+  --t-bg: #03152a;
+  --t-bg-grad: linear-gradient(135deg, #03152a 0%, #06294e 52%, #041c36 100%);
+  --t-surface: #06294e;
+  --t-surface-90: rgba(6, 41, 78, 0.94);
+  --t-surface-deep: #041933;
+  --t-surface-deep-soft: rgba(4, 25, 51, 0.76);
+  --t-surface-hover: #0d3a6b;
+  --t-border: #124275;
+  --t-border-subtle: #1d5694;
+  --t-accent: #f37021;
+  --t-accent-strong: #d95d14;
+  --t-accent-text: #ff944d;
+  --t-accent-soft: rgba(243, 112, 33, 0.18);
+  --t-accent-border: rgba(243, 112, 33, 0.45);
+  --t-on-accent: #ffffff;
+  --t-text: #f8fafc;
+  --t-text-secondary: #dbeafe;
+  --t-text-muted: #93c5fd;
+}
+
+[data-theme="emerald"] {
+  --t-bg: #021c17;
+  --t-bg-grad: linear-gradient(135deg, #021c17 0%, #042f2e 50%, #02201c 100%);
+  --t-surface: #053831;
+  --t-surface-90: rgba(5, 56, 49, 0.94);
+  --t-surface-deep: #02211c;
+  --t-surface-deep-soft: rgba(2, 33, 28, 0.76);
+  --t-surface-hover: #0a4f45;
+  --t-border: #0f5c50;
+  --t-border-subtle: #147566;
+  --t-accent: #10b981;
+  --t-accent-strong: #059669;
+  --t-accent-text: #34d399;
+  --t-accent-soft: rgba(16, 185, 129, 0.18);
+  --t-accent-border: rgba(16, 185, 129, 0.42);
+  --t-on-accent: #021c17;
+  --t-text: #ecfdf5;
+  --t-text-secondary: #a7f3d0;
+  --t-text-muted: #6ee7b7;
+}
+
+[data-theme="midnight"] {
+  --t-bg: #070b1e;
+  --t-bg-grad: linear-gradient(135deg, #070b1e 0%, #11183c 50%, #090e26 100%);
+  --t-surface: #131b42;
+  --t-surface-90: rgba(19, 27, 66, 0.94);
+  --t-surface-deep: #0a0f29;
+  --t-surface-deep-soft: rgba(10, 15, 41, 0.76);
+  --t-surface-hover: #1e295e;
+  --t-border: #253373;
+  --t-border-subtle: #334594;
+  --t-accent: #38bdf8;
+  --t-accent-strong: #0284c7;
+  --t-accent-text: #7dd3fc;
+  --t-accent-soft: rgba(56, 189, 248, 0.16);
+  --t-accent-border: rgba(56, 189, 248, 0.42);
+  --t-on-accent: #070b1e;
+  --t-text: #f0f9ff;
+  --t-text-secondary: #bae6fd;
+  --t-text-muted: #93c5fd;
+}
+
+[data-theme="solar"] {
+  --t-bg: #18130d;
+  --t-bg-grad: linear-gradient(135deg, #18130d 0%, #291f14 50%, #1c160f 100%);
+  --t-surface: #261d14;
+  --t-surface-90: rgba(38, 29, 20, 0.94);
+  --t-surface-deep: #140f0a;
+  --t-surface-deep-soft: rgba(20, 15, 10, 0.78);
+  --t-surface-hover: #382a1d;
+  --t-border: #4a3726;
+  --t-border-subtle: #614933;
+  --t-accent: #eab308;
+  --t-accent-strong: #ca8a04;
+  --t-accent-text: #facc15;
+  --t-accent-soft: rgba(234, 179, 8, 0.16);
+  --t-accent-border: rgba(234, 179, 8, 0.42);
+  --t-on-accent: #18130d;
+  --t-text: #fefce8;
+  --t-text-secondary: #fef08a;
+  --t-text-muted: #d6c59a;
+}
+
+/* Base Shell & Layout Containers */
+.theme-shell {
+  background-color: var(--t-bg);
+  color: var(--t-text);
+}
+
+.theme-main {
+  background: var(--t-bg-grad);
+}
+
+.theme-navbar {
+  background-color: var(--t-surface) !important;
+  border-color: var(--t-accent-border) !important;
+  color: var(--t-text) !important;
+}
+
+.theme-sidebar {
+  background-color: var(--t-surface) !important;
+  border-color: var(--t-border) !important;
+}
+
+.theme-nav-active {
+  background: linear-gradient(to left, #06294e, #0c3b6e) !important;
+  color: #ffffff !important;
+  box-shadow: 0 6px 16px -4px rgba(6, 41, 78, 0.28) !important;
+}
+
+[data-theme]:not([data-theme="light"]) .theme-nav-active {
+  background: linear-gradient(to left, var(--t-accent), var(--t-accent-strong)) !important;
+  color: var(--t-on-accent) !important;
+  box-shadow: 0 6px 16px -4px var(--t-accent-border) !important;
+}
+
+.theme-nav-active .theme-nav-active-icon {
+  color: #ffffff !important;
+}
+
+[data-theme]:not([data-theme="light"]) .theme-nav-active .theme-nav-active-icon {
+  color: var(--t-on-accent) !important;
+}
+
+/* Propagate Theme Surfaces & Borders across all ERP views (excluding A4 paper & modals with explicit light cards) */
+[data-theme]:not([data-theme="slate"]) .theme-shell :is(
+  .bg-slate-900,
+  .bg-slate-900\/95,
+  .bg-slate-900\/90,
+  .bg-slate-900\/85,
+  .bg-slate-900\/80,
+  .bg-slate-900\/75,
+  .bg-slate-900\/70,
+  .bg-slate-900\/60,
+  .bg-slate-900\/50
+):not(.contract-a4-page):not(.contract-a4-page *):not(.official-a4-page):not(.official-a4-page *):not(.invoice-a4-page):not(.invoice-a4-page *) {
+  background-color: var(--t-surface-90) !important;
+}
+
+[data-theme]:not([data-theme="slate"]) .theme-shell :is(
+  .bg-slate-950,
+  .bg-slate-950\/95,
+  .bg-slate-950\/90,
+  .bg-slate-950\/85,
+  .bg-slate-950\/80,
+  .bg-slate-950\/75,
+  .bg-slate-950\/70,
+  .bg-slate-950\/60,
+  .bg-slate-950\/50,
+  .bg-slate-950\/40
+):not(.contract-a4-page):not(.contract-a4-page *):not(.official-a4-page):not(.official-a4-page *):not(.invoice-a4-page):not(.invoice-a4-page *) {
+  background-color: var(--t-surface-deep-soft) !important;
+}
+
+[data-theme]:not([data-theme="slate"]) .theme-shell :is(
+  .bg-slate-800,
+  .bg-slate-800\/90,
+  .bg-slate-800\/80,
+  .bg-slate-800\/70,
+  .bg-slate-800\/60,
+  .bg-slate-800\/50
+):not(.contract-a4-page):not(.contract-a4-page *):not(.official-a4-page):not(.official-a4-page *):not(.invoice-a4-page):not(.invoice-a4-page *) {
+  background-color: var(--t-surface-hover) !important;
+}
+
+[data-theme]:not([data-theme="slate"]) .theme-shell :is(
+  .border-slate-800,
+  .border-slate-800\/80,
+  .border-slate-800\/60,
+  .border-slate-700,
+  .border-slate-700\/80,
+  .border-slate-700\/50
+):not(.contract-a4-page):not(.contract-a4-page *):not(.official-a4-page):not(.official-a4-page *):not(.invoice-a4-page):not(.invoice-a4-page *) {
+  border-color: var(--t-border) !important;
+}
+
+/* Propagate Accent Colors (Amber -> Theme Accent) */
+[data-theme]:not([data-theme="slate"]) .theme-shell :is(
+  .text-amber-400,
+  .text-amber-300
+):not(.contract-a4-page):not(.contract-a4-page *):not(.official-a4-page):not(.official-a4-page *):not(.invoice-a4-page):not(.invoice-a4-page *) {
+  color: var(--t-accent-text) !important;
+}
+
+[data-theme]:not([data-theme="slate"]) .theme-shell :is(
+  .bg-amber-500,
+  .from-amber-500
+):not(.contract-a4-page):not(.contract-a4-page *):not(.official-a4-page):not(.official-a4-page *):not(.invoice-a4-page):not(.invoice-a4-page *) {
+  --tw-gradient-from: var(--t-accent) var(--tw-gradient-from-position) !important;
+  background-color: var(--t-accent) !important;
+  color: var(--t-on-accent) !important;
+}
+
+[data-theme]:not([data-theme="slate"]) .theme-shell .to-amber-600:not(.contract-a4-page):not(.contract-a4-page *):not(.official-a4-page):not(.official-a4-page *):not(.invoice-a4-page):not(.invoice-a4-page *) {
+  --tw-gradient-to: var(--t-accent-strong) var(--tw-gradient-to-position) !important;
+}
+
+[data-theme]:not([data-theme="slate"]) .theme-shell :is(
+  .bg-amber-500\/10,
+  .bg-amber-500\/20
+):not(.contract-a4-page):not(.contract-a4-page *):not(.official-a4-page):not(.official-a4-page *):not(.invoice-a4-page):not(.invoice-a4-page *) {
+  background-color: var(--t-accent-soft) !important;
+}
+
+[data-theme]:not([data-theme="slate"]) .theme-shell :is(
+  .border-amber-500\/30,
+  .border-amber-500\/40,
+  .border-amber-500\/20
+):not(.contract-a4-page):not(.contract-a4-page *):not(.official-a4-page):not(.official-a4-page *):not(.invoice-a4-page):not(.invoice-a4-page *) {
+  border-color: var(--t-accent-border) !important;
+}
+
+/* Light Theme High-Contrast Text Mapping */
+[data-theme="light"] .theme-shell :is(
+  .text-white,
+  .text-slate-100
+):not(.contract-a4-page):not(.contract-a4-page *):not(.official-a4-page):not(.official-a4-page *):not(.invoice-a4-page):not(.invoice-a4-page *):not(.theme-nav-active):not(.bg-gradient-to-r):not(.bg-gradient-to-r *):not(.bg-gradient-to-l):not(.bg-gradient-to-l *):not([class*="bg-[#"]):not([class*="bg-[#"] *):not([class*="bg-teal-"]):not([class*="bg-teal-"] *):not([class*="bg-emerald-600"]):not([class*="bg-emerald-600"] *):not([class*="bg-emerald-700"]):not([class*="bg-emerald-700"] *):not([class*="bg-red-500"]):not([class*="bg-red-500"] *):not([class*="bg-red-600"]):not([class*="bg-red-600"] *):not([class*="bg-amber-500"]):not([class*="bg-amber-500"] *):not([class*="bg-amber-600"]):not([class*="bg-amber-600"] *):not([class*="bg-sky-600"]):not([class*="bg-sky-600"] *):not([class*="bg-blue-600"]):not([class*="bg-blue-600"] *):not([class*="bg-indigo-600"]):not([class*="bg-indigo-600"] *) {
+  color: var(--t-text) !important;
+}
+
+[data-theme="light"] .theme-shell :is(
+  .text-slate-300,
+  .text-slate-200
+):not(.contract-a4-page):not(.contract-a4-page *):not(.official-a4-page):not(.official-a4-page *):not(.invoice-a4-page):not(.invoice-a4-page *):not(.bg-gradient-to-r *):not([class*="bg-[#"] *) {
+  color: var(--t-text-secondary) !important;
+}
+
+[data-theme="light"] .theme-shell :is(
+  .text-slate-400,
+  .text-slate-500
+):not(.contract-a4-page):not(.contract-a4-page *):not(.official-a4-page):not(.official-a4-page *):not(.invoice-a4-page):not(.invoice-a4-page *) {
+  color: var(--t-text-muted) !important;
+}
+
+[data-theme="light"] .theme-shell :is(
+  .text-emerald-200,
+  .text-emerald-300,
+  .text-emerald-400
+):not(.contract-a4-page *):not(.official-a4-page *):not(.invoice-a4-page *):not([class*="bg-emerald-600"] *) {
+  color: #047857 !important;
+}
+
+[data-theme="light"] .theme-shell :is(
+  .text-sky-200,
+  .text-sky-300,
+  .text-sky-400,
+  .text-blue-200,
+  .text-blue-300,
+  .text-blue-400
+):not(.contract-a4-page *):not(.official-a4-page *):not(.invoice-a4-page *) {
+  color: #0369a1 !important;
+}
+
+[data-theme="light"] .theme-shell :is(
+  .text-red-200,
+  .text-red-300,
+  .text-red-400
+):not(.contract-a4-page *):not(.official-a4-page *):not(.invoice-a4-page *):not([class*="bg-red-600"] *) {
+  color: #b91c1c !important;
+}
+
+[data-theme="light"] .theme-shell :is(input, select, textarea):not(.contract-a4-page *):not(.official-a4-page *):not(.invoice-a4-page *):not(.bg-white) {
+  color: #0b1c33 !important;
+  background-color: #f8fafc !important;
+  border-color: #cbd5e1 !important;
+}
+
+[data-theme="light"] .theme-shell :is(input, textarea)::placeholder {
+  color: #64748b !important;
+}
+
+[data-theme="light"] .theme-shell .theme-sidebar button:not(.theme-nav-active),
+[data-theme="light"] .theme-shell .theme-navbar button:not(.theme-nav-active):not([class*="bg-amber-"]):not([class*="bg-emerald-"]):not([class*="bg-[#"]) {
+  color: #1e293b;
+}
+
+[data-theme="light"] .theme-shell .from-slate-900 {
+  --tw-gradient-from: #ffffff !important;
+  --tw-gradient-via: #f7f9fc !important;
+  --tw-gradient-to: #eef2f7 !important;
+}
+
+/* =========================================================
+   A4 Official Letterhead Preview & Print Rules
+   ========================================================= */
+@page {
+  size: A4 portrait;
+  margin: 0;
+}
+
+.contract-a4-page,
+.official-a4-page {
+  width: 210mm;
+  min-height: 297mm;
+  background: #ffffff;
+  color: #0f172a;
+  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.25);
+  padding: 12mm 14mm 13mm;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  position: relative;
+  border-top: 6px solid #06294e;
+  overflow: hidden;
+  direction: rtl;
+  font-family: 'Cairo', sans-serif;
+  line-height: 1.65;
+}
+
+@media print {
+  html,
+  body {
+    background: #ffffff !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only-container {
+    display: block !important;
+    width: 210mm !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .contract-preview-stage {
+    zoom: 1 !important;
+  }
+
+  .contract-a4-page,
+  .official-a4-page {
+    box-shadow: none !important;
+    margin: 0 !important;
+    width: 210mm !important;
+    min-height: 296mm !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    page-break-inside: avoid;
+    break-inside: avoid;
+    page-break-after: always;
+    break-after: page;
+  }
+
+  .official-a4-page table thead,
+  .contract-a4-page table thead,
+  .invoice-a4-page table thead {
+    display: table-header-group !important;
+  }
+
+  .official-a4-page table tr,
+  .contract-a4-page table tr,
+  .invoice-a4-page table tr,
+  .break-avoid {
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+  }
+
+  .official-a4-page--compact {
+    height: 296mm !important;
+    max-height: 296mm !important;
+    overflow: hidden !important;
+  }
+
+  .print-only-container .contract-a4-page:last-of-type,
+  .print-only-container .official-a4-page:last-of-type {
+    page-break-after: auto !important;
+    break-after: auto !important;
+  }
+}
+
+/* =========================================================
+   INVOICE A4 PRINT & PDF EXPORT STYLESHEET
+   ========================================================= */
+.invoice-a4-page {
+  width: 210mm;
+  max-width: 100%;
+  min-height: 297mm;
+  background: #ffffff;
+  color: #0f172a;
+  box-shadow: 0 20px 50px rgba(2, 6, 23, 0.35);
+  padding: 13mm 15mm 14mm;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  position: relative;
+  border-top: 6px solid #06294e;
+  overflow: hidden;
+  direction: rtl;
+  font-family: 'Cairo', system-ui, sans-serif;
+  line-height: 1.55;
+  margin-inline: auto;
+}
+
+.invoice-a4-accent-bar {
+  height: 3px;
+  width: 100%;
+  background: linear-gradient(to left, #06294e 0%, #f37021 55%, #06294e 100%);
+  border-radius: 9999px;
+}
+
+.invoice-a4-num {
+  font-variant-numeric: tabular-nums;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+.invoice-a4-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  color: #0f172a;
+}
+
+.invoice-a4-table thead th {
+  background-color: #f1f5f9;
+  color: #06294e;
+  font-weight: 800;
+  padding: 8px 10px;
+  border-top: 1px solid #cbd5e1;
+  border-bottom: 2px solid #06294e;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.invoice-a4-table tbody td {
+  padding: 8px 10px;
+  border-bottom: 1px solid #e2e8f0;
+  vertical-align: top;
+}
+
+.invoice-a4-table tbody tr:nth-child(even) {
+  background-color: #f8fafc;
+}
+
+.invoice-watermark-canceled {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  font-size: 56px;
+  font-weight: 900;
+  color: #dc2626;
+  opacity: 0.11;
+  transform: rotate(-28deg);
+  z-index: 20;
+  letter-spacing: 0.08em;
+}
+
+@media print {
+  html,
+  body {
+    width: 210mm !important;
+    height: auto !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .theme-shell,
+  .theme-shell > div,
+  .theme-main,
+  .theme-main > div {
+    display: block !important;
+    overflow: visible !important;
+    height: auto !important;
+    min-height: 0 !important;
+    width: auto !important;
+    max-width: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    background: #ffffff !important;
+    background-image: none !important;
+    transform: none !important;
+    opacity: 1 !important;
+  }
+
+  .invoice-print-backdrop {
+    position: static !important;
+    inset: auto !important;
+    display: block !important;
+    width: 210mm !important;
+    height: auto !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    background: #ffffff !important;
+    backdrop-filter: none !important;
+    overflow: visible !important;
+  }
+
+  .invoice-print-shell {
+    position: static !important;
+    max-width: none !important;
+    width: 210mm !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    background: transparent !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+  }
+
+  .invoice-a4-page {
+    width: 210mm !important;
+    max-width: none !important;
+    min-height: 296mm !important;
+    height: auto !important;
+    margin: 0 !important;
+    padding: 12mm 14mm 14mm !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    overflow: visible !important;
+    page-break-after: auto !important;
+    break-after: auto !important;
+  }
+
+  .invoice-a4-table thead {
+    display: table-header-group !important;
+  }
+
+  .invoice-a4-table tfoot {
+    display: table-footer-group !important;
+  }
+
+  .invoice-a4-table tr {
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+  }
+
+  .invoice-avoid-break {
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+  }
+
+  .invoice-a4-page h1,
+  .invoice-a4-page h2,
+  .invoice-a4-page h3 {
+    page-break-after: avoid !important;
+    break-after: avoid !important;
+  }
+}
+
+/* Smart Energy Center launcher: brand pulse + click ripple, all on composited layers. */
+.smart-energy-launcher {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  animation: rawafid-energy-pulse 4.2s ease-out infinite;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.smart-energy-launcher > * {
+  position: relative;
+  z-index: 1;
+}
+
+.smart-energy-launcher::after {
+  content: '';
+  position: absolute;
+  z-index: 0;
+  width: 1.5rem;
+  height: 1.5rem;
+  left: 50%;
+  top: 50%;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.32);
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(0);
+  pointer-events: none;
+}
+
+.smart-energy-launcher:active::after {
+  animation: rawafid-energy-ripple 520ms ease-out;
+}
+
+@keyframes rawafid-energy-pulse {
+  0%, 78%, 100% { box-shadow: 0 12px 28px rgba(6, 41, 78, 0.28), 0 0 0 0 rgba(243, 112, 33, 0); }
+  88% { box-shadow: 0 12px 28px rgba(6, 41, 78, 0.28), 0 0 0 7px rgba(243, 112, 33, 0.12); }
+}
+
+@keyframes rawafid-energy-ripple {
+  0% { opacity: 0.45; transform: translate(-50%, -50%) scale(0); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(12); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .smart-energy-launcher,
+  .smart-energy-launcher:active::after {
+    animation: none !important;
+  }
+}

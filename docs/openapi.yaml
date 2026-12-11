@@ -1,0 +1,398 @@
+openapi: 3.1.0
+info:
+  title: Rawafid Renewable Energy — Inventory, Suppliers, Pricing & Audit API
+  version: 2.0.0
+  description: |
+    REST API specification for Rawafid Renewable Energy ERP covering Suppliers Management,
+    Warehouse Products & Pricing Policy (+10% panels, +15% inverters, +20% batteries),
+    2-stage Excel Bulk Import, and Immutable Audit Logging.
+servers:
+  - url: /api
+    description: Local / Production Express ERP API Server
+security:
+  - bearerAuth: []
+tags:
+  - name: Suppliers
+    description: Supplier directory & status management
+  - name: Products
+    description: Warehouse inventory, pricing policy, and stock adjustments
+  - name: Excel Import
+    description: 2-stage Excel preview & transactional import
+  - name: Audit Logs
+    description: Immutable audit trail for prices, inventory, suppliers, products, and security
+paths:
+  /suppliers:
+    get:
+      tags: [Suppliers]
+      summary: List all suppliers with product counts and inventory value
+      responses:
+        "200":
+          description: List of suppliers
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  suppliers:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/SupplierSummary"
+              example:
+                suppliers:
+                  - id: sup-mataht-alshams
+                    name: ما تحت الشمس (التلاحمة)
+                    companyName: ما تحت الشمس (التلاحمة)
+                    contactPerson: قسم المبيعات والتوريد
+                    phone: "0590000200"
+                    email: sales@matahtalshams.ps
+                    address: فلسطين - الخليل
+                    status: active
+                    productCount: 20
+                    inventoryPurchaseValue: 263980
+    post:
+      tags: [Suppliers]
+      summary: Create a new supplier (Admin / Super Admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SupplierInput"
+      responses:
+        "201":
+          description: Created supplier
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Supplier"
+        "403":
+          description: Forbidden for editor/viewer roles
+  /products:
+    get:
+      tags: [Products]
+      summary: List warehouse products with optional supplier/category/search filters
+      parameters:
+        - in: query
+          name: supplierId
+          schema:
+            type: string
+        - in: query
+          name: category
+          schema:
+            type: string
+        - in: query
+          name: search
+          schema:
+            type: string
+        - in: query
+          name: activeOnly
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: Filtered products and aggregate KPIs
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  products:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Product"
+                  kpis:
+                    type: object
+                    properties:
+                      totalProducts: { type: integer }
+                      totalSuppliers: { type: integer }
+                      totalPurchaseValue: { type: number }
+                      totalSellingValue: { type: number }
+                      expectedProfit: { type: number }
+    post:
+      tags: [Products]
+      summary: Create a new warehouse product with automatic profit percentage calculation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProductInput"
+      responses:
+        "201":
+          description: Created product + immutable audit log
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  product:
+                    $ref: "#/components/schemas/Product"
+                  auditLog:
+                    $ref: "#/components/schemas/AuditLog"
+  /products/{id}:
+    patch:
+      tags: [Products]
+      summary: Update product details or pricing (requires reason when changing prices)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProductUpdateInput"
+      responses:
+        "200":
+          description: Updated product
+        "400":
+          description: Missing mandatory price change reason
+        "404":
+          description: Product not found
+    delete:
+      tags: [Products]
+      summary: Delete a warehouse product (Admin / Super Admin)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Product deleted and logged
+  /products/{id}/price-history:
+    get:
+      tags: [Products]
+      summary: Retrieve immutable price change history for a product
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Price audit entries sorted newest-first
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  productId: { type: string }
+                  history:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/AuditLog"
+  /products/{id}/stock:
+    patch:
+      tags: [Products]
+      summary: Adjust stock quantity with audit trail
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [stockQty, reason]
+              properties:
+                stockQty: { type: number, minimum: 0 }
+                reason: { type: string }
+      responses:
+        "200":
+          description: Updated product stock + inventory audit entry
+  /products/import/preview:
+    post:
+      tags: [Excel Import]
+      summary: Stage 1 — Parse and validate Excel (.xlsx/.xls) base64 buffer before commit
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [fileName, base64]
+              properties:
+                fileName: { type: string, example: products_import_template.xlsx }
+                base64: { type: string }
+      responses:
+        "200":
+          description: Validation preview result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExcelPreviewResult"
+  /products/import/execute:
+    post:
+      tags: [Excel Import]
+      summary: Stage 2 — Commit validated Excel rows to inventory and log audit trail
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [rows]
+              properties:
+                createMissingSuppliers: { type: boolean, default: true }
+                duplicateStrategy: { type: string, enum: [update, skip], default: update }
+                rows:
+                  type: array
+                  items:
+                    $ref: "#/components/schemas/ExcelPreviewRow"
+      responses:
+        "200":
+          description: Import executed successfully
+  /audit-logs:
+    get:
+      tags: [Audit Logs]
+      summary: Query immutable audit logs (Super Admin / Admin; security tab gated to Super Admin)
+      parameters:
+        - in: query
+          name: entityType
+          schema:
+            type: string
+            enum: [product, price, inventory, supplier, user, security]
+        - in: query
+          name: operationType
+          schema:
+            type: string
+        - in: query
+          name: entityId
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Immutable audit log entries
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  logs:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/AuditLog"
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    SupplierInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string }
+        companyName: { type: string }
+        contactPerson: { type: string }
+        phone: { type: string }
+        email: { type: string }
+        address: { type: string }
+        notes: { type: string }
+        status: { type: string, enum: [active, archived] }
+    Supplier:
+      allOf:
+        - $ref: "#/components/schemas/SupplierInput"
+        - type: object
+          properties:
+            id: { type: string }
+            balance: { type: number }
+    SupplierSummary:
+      allOf:
+        - $ref: "#/components/schemas/Supplier"
+        - type: object
+          properties:
+            productCount: { type: integer }
+            inventoryPurchaseValue: { type: number }
+    ProductInput:
+      type: object
+      required: [name, category, costPrice]
+      properties:
+        name: { type: string }
+        category: { type: string, enum: [panels, inverters, batteries, wind, breakers, cables, mounting, accessories] }
+        brand: { type: string }
+        model: { type: string }
+        supplierId: { type: string }
+        supplierName: { type: string }
+        costPrice: { type: number, minimum: 0 }
+        profitPercentage: { type: number }
+        sellingPrice: { type: number, minimum: 0 }
+        stockQty: { type: number, minimum: 0 }
+        minLimit: { type: number, minimum: 0 }
+        warranty: { type: string }
+        active: { type: boolean }
+    ProductUpdateInput:
+      allOf:
+        - $ref: "#/components/schemas/ProductInput"
+        - type: object
+          properties:
+            reason: { type: string, description: Mandatory when modifying costPrice, profitPercentage, or sellingPrice }
+    Product:
+      allOf:
+        - $ref: "#/components/schemas/ProductInput"
+        - type: object
+          properties:
+            id: { type: string }
+            sku: { type: string }
+    AuditLog:
+      type: object
+      properties:
+        id: { type: string }
+        entityType: { type: string, enum: [product, price, inventory, supplier, user, security] }
+        entityId: { type: string }
+        entityName: { type: string }
+        operationType: { type: string }
+        oldValue: { type: string }
+        newValue: { type: string }
+        oldPurchasePrice: { type: number }
+        newPurchasePrice: { type: number }
+        oldSalePrice: { type: number }
+        newSalePrice: { type: number }
+        oldProfitPercentage: { type: number }
+        newProfitPercentage: { type: number }
+        supplierName: { type: string }
+        reason: { type: string }
+        performedBy: { type: string }
+        performedByName: { type: string }
+        performedByRole: { type: string }
+        timestampIso: { type: string, format: date-time }
+        status: { type: string, enum: [success, failed] }
+    ExcelPreviewRow:
+      type: object
+      properties:
+        rowNumber: { type: integer }
+        supplierName: { type: string }
+        category: { type: string }
+        brand: { type: string }
+        productName: { type: string }
+        model: { type: string }
+        purchasePrice: { type: number }
+        profitPercentage: { type: number }
+        sellingPrice: { type: number }
+        quantity: { type: number }
+        warranty: { type: string }
+        status: { type: string, enum: [valid, warning, error] }
+    ExcelPreviewResult:
+      type: object
+      properties:
+        fileName: { type: string }
+        totalRows: { type: integer }
+        validCount: { type: integer }
+        warningCount: { type: integer }
+        errorCount: { type: integer }
+        canExecute: { type: boolean }
+        rows:
+          type: array
+          items:
+            $ref: "#/components/schemas/ExcelPreviewRow"

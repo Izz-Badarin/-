@@ -1,0 +1,491 @@
+{
+  "entities": {
+    "UserDirectoryEntry": {
+      "title": "UserDirectoryEntry",
+      "description": "Authorized team user directory entry keyed by lowercased email address for RBAC",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "description": "Lowercased Google email address" },
+        "fullName": { "type": "string", "description": "Full display name of the team member" },
+        "role": { "type": "string", "enum": ["super_admin", "admin", "editor", "viewer"] },
+        "status": { "type": "string", "enum": ["active", "disabled"] },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "fullName", "role", "status", "createdAt", "updatedAt"]
+    },
+    "UserSessionProfile": {
+      "title": "UserSessionProfile",
+      "description": "Per-UID user metadata for signed-in Google accounts (non-authoritative for RBAC)",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "photoURL": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "createdAt", "updatedAt"]
+    },
+    "WorkspaceSettings": {
+      "title": "WorkspaceSettings",
+      "description": "System-wide company identity, currency rates, VAT, and public site config",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string" },
+        "companyNameAr": { "type": "string" },
+        "companyNameEn": { "type": "string" },
+        "officialCurrency": { "type": "string", "enum": ["ILS", "USD", "JOD"] },
+        "ilsPerUsd": { "type": "number" },
+        "ilsPerJod": { "type": "number" },
+        "vatRate": { "type": "number" },
+        "theme": { "type": "string" },
+        "updatedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workspaceId", "companyNameAr", "officialCurrency", "createdAt", "updatedAt"]
+    },
+    "PublicShowcase": {
+      "title": "PublicShowcase",
+      "description": "Zero-PII public catalog snapshot shown on the homepage",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string" },
+        "company": { "type": "object" },
+        "siteConfig": { "type": "object" },
+        "products": { "type": "array" },
+        "solarSystems": { "type": "array" },
+        "projects": { "type": "array" },
+        "energySettings": { "type": "object" },
+        "publishedAt": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workspaceId", "company", "products", "publishedAt", "updatedAt"]
+    },
+    "PublicInquiry": {
+      "title": "PublicInquiry",
+      "description": "Customer inspection / quotation inquiry submitted from the public landing page",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "phone": { "type": "string" },
+        "company": { "type": "string" },
+        "city": { "type": "string" },
+        "notes": { "type": "string" },
+        "itemsSummary": { "type": "array" },
+        "status": { "type": "string", "enum": ["new", "contacted", "quoted", "closed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "phone", "status", "createdAt", "updatedAt"]
+    },
+    "ErpProject": {
+      "title": "ErpProject",
+      "description": "Solar engineering & installation project record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "workspaceId": { "type": "string" },
+        "projectName": { "type": "string" },
+        "clientName": { "type": "string" },
+        "status": { "type": "string", "enum": ["survey", "quotation", "active", "installed", "warranty", "canceled"] },
+        "totalContractValue": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "workspaceId", "projectName", "status", "createdAt", "updatedAt"]
+    },
+    "ErpProduct": {
+      "title": "ErpProduct",
+      "description": "Warehouse inventory product item",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "workspaceId": { "type": "string" },
+        "name": { "type": "string" },
+        "category": { "type": "string" },
+        "supplierId": { "type": "string" },
+        "supplierName": { "type": "string" },
+        "costPrice": { "type": "number" },
+        "profitPercentage": { "type": "number" },
+        "sellingPrice": { "type": "number" },
+        "stockQty": { "type": "number" },
+        "warranty": { "type": "string" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "workspaceId", "name", "category", "stockQty", "createdAt", "updatedAt"]
+    },
+    "ErpClient": {
+      "title": "ErpClient",
+      "description": "Client CRM and balance record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "workspaceId": { "type": "string" },
+        "name": { "type": "string" },
+        "phone": { "type": "string" },
+        "balance": { "type": "number" },
+        "clientType": { "type": "string", "enum": ["residential", "commercial", "industrial"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "workspaceId", "name", "clientType", "createdAt", "updatedAt"]
+    },
+    "ErpSupplier": {
+      "title": "ErpSupplier",
+      "description": "Vendor & supplier ledger record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "workspaceId": { "type": "string" },
+        "name": { "type": "string" },
+        "address": { "type": "string" },
+        "notes": { "type": "string" },
+        "status": { "type": "string", "enum": ["active", "archived"] },
+        "balance": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "workspaceId", "name", "createdAt", "updatedAt"]
+    },
+    "ErpInvoice": {
+      "title": "ErpInvoice",
+      "description": "Sales invoice record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "workspaceId": { "type": "string" },
+        "invoiceNumber": { "type": "string" },
+        "clientName": { "type": "string" },
+        "totalAmount": { "type": "number" },
+        "status": { "type": "string", "enum": ["unpaid", "partial", "paid", "canceled"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "workspaceId", "invoiceNumber", "totalAmount", "status", "createdAt", "updatedAt"]
+    },
+    "ErpFinancialRecord": {
+      "title": "ErpFinancialRecord",
+      "description": "Generic schema metadata for sales, expenses, checks, payrolls, journals, contracts, tickets, solar systems, currencies, partners, goals, and templates",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "workspaceId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "workspaceId", "createdAt", "updatedAt"]
+    },
+    "EnergySettings": {
+      "title": "EnergySettings",
+      "description": "Smart Energy Center tariffs, panel wattage, inverter/battery models, production metrics, profit rules, and engineering coefficients",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "workspaceId": { "type": "string" },
+        "defaultKwhPrice": { "type": "number" },
+        "defaultPanelWattage": { "type": "number" },
+        "panelModels": { "type": "array" },
+        "inverterModels": { "type": "array" },
+        "batteryModels": { "type": "array" },
+        "production": { "type": "object" },
+        "profitRules": { "type": "object" },
+        "coefficients": { "type": "object" },
+        "updatedAtIso": { "type": "string" },
+        "updatedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "workspaceId", "defaultKwhPrice", "defaultPanelWattage", "createdAt", "updatedAt"]
+    },
+    "AiUsageLog": {
+      "title": "AiUsageLog",
+      "description": "Audit log tracking Smart Energy Center AI requests, quota enforcement, character count, and outcomes",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "workspaceId": { "type": "string" },
+        "timestampIso": { "type": "string" },
+        "userLabel": { "type": "string" },
+        "requestCount": { "type": "number" },
+        "charCount": { "type": "number" },
+        "status": {
+          "type": "string",
+          "enum": ["success", "rate_limited", "cooldown", "domain_blocked", "validation_rejected", "fallback", "error"]
+        },
+        "provider": {
+          "type": "string",
+          "enum": ["gemini-free-tier", "groq", "local-knowledge-engine", "openai-compatible-free", "cache", "guard"]
+        },
+        "mode": { "type": "string", "enum": ["explain", "chat"] },
+        "systemType": { "type": "string" },
+        "errorReason": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "timestampIso",
+        "userLabel",
+        "requestCount",
+        "charCount",
+        "status",
+        "provider",
+        "mode",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AiLog": {
+      "description": "Structured AI fallback & latency log for Smart Energy Consultant (provider, status, error, responseTime, userId, timestamp)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "workspaceId": { "type": "string" },
+        "timestamp": { "type": "string", "format": "date-time" },
+        "timestampIso": { "type": "string" },
+        "provider": {
+          "type": "string",
+          "enum": ["gemini", "groq", "local", "cache", "guard"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["success", "fallback", "cache_hit", "rate_limited", "error"]
+        },
+        "error": { "type": "string" },
+        "responseTime": { "type": "number" },
+        "userId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "timestamp",
+        "timestampIso",
+        "provider",
+        "status",
+        "error",
+        "responseTime",
+        "userId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SolarKnowledgeArticle": {
+      "description": "Local Firebase Knowledge Base article for Deye, Jinko, HV Batteries, Solar guides, and FAQs used in Tier 3 AI fallback",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "workspaceId": { "type": "string" },
+        "category": {
+          "type": "string",
+          "enum": ["solar_article", "deye", "jinko", "hv_battery", "faq"]
+        },
+        "title": { "type": "string" },
+        "content": { "type": "string" },
+        "keywords": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "isPublished": { "type": "boolean" },
+        "sortOrder": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "category",
+        "title",
+        "content",
+        "keywords",
+        "isPublished",
+        "sortOrder",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ErpAuditLog": {
+      "title": "ErpAuditLog",
+      "description": "Immutable ERP audit trail log for prices, inventory, suppliers, products, users, and security events",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "workspaceId": { "type": "string" },
+        "entityType": { "type": "string", "enum": ["product", "price", "inventory", "supplier", "user", "security"] },
+        "entityId": { "type": "string" },
+        "entityName": { "type": "string" },
+        "operationType": { "type": "string" },
+        "fieldChanged": { "type": "string" },
+        "oldValue": { "type": "string" },
+        "newValue": { "type": "string" },
+        "oldPurchasePrice": { "type": "number" },
+        "newPurchasePrice": { "type": "number" },
+        "oldSalePrice": { "type": "number" },
+        "newSalePrice": { "type": "number" },
+        "oldProfitPercentage": { "type": "number" },
+        "newProfitPercentage": { "type": "number" },
+        "quantityDelta": { "type": "number" },
+        "supplierName": { "type": "string" },
+        "reason": { "type": "string" },
+        "performedBy": { "type": "string" },
+        "performedByName": { "type": "string" },
+        "performedByRole": { "type": "string" },
+        "timestampIso": { "type": "string" },
+        "status": { "type": "string", "enum": ["success", "failed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "entityType",
+        "entityId",
+        "entityName",
+        "operationType",
+        "performedBy",
+        "timestampIso",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/user_directory/{emailId}": {
+      "schema": { "$ref": "#/entities/UserDirectoryEntry" },
+      "description": "RBAC user directory keyed by lowercase email"
+    },
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserSessionProfile" },
+      "description": "Non-privileged signed-in Google session profile"
+    },
+    "/workspace_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/WorkspaceSettings" },
+      "description": "Critical workspace configuration (Super Admin write only)"
+    },
+    "/public_showcase/{docId}": {
+      "schema": { "$ref": "#/entities/PublicShowcase" },
+      "description": "Zero-PII public catalog document"
+    },
+    "/public_site_config/{docId}": {
+      "schema": { "$ref": "#/entities/ErpFinancialRecord" },
+      "description": "Public site configuration managed by Admins and Editors"
+    },
+    "/public_inquiries/{inquiryId}": {
+      "schema": { "$ref": "#/entities/PublicInquiry" },
+      "description": "Public lead & inspection requests"
+    },
+    "/erp_projects/{docId}": {
+      "schema": { "$ref": "#/entities/ErpProject" },
+      "description": "Projects collection"
+    },
+    "/erp_products/{docId}": {
+      "schema": { "$ref": "#/entities/ErpProduct" },
+      "description": "Products warehouse inventory"
+    },
+    "/erp_clients/{docId}": {
+      "schema": { "$ref": "#/entities/ErpClient" },
+      "description": "Clients CRM"
+    },
+    "/erp_suppliers/{docId}": {
+      "schema": { "$ref": "#/entities/ErpSupplier" },
+      "description": "Suppliers directory & ledgers"
+    },
+    "/erp_invoices/{docId}": {
+      "schema": { "$ref": "#/entities/ErpInvoice" },
+      "description": "Invoices collection"
+    },
+    "/erp_daily_sales/{docId}": {
+      "schema": { "$ref": "#/entities/ErpFinancialRecord" },
+      "description": "Daily sales records"
+    },
+    "/erp_expenses/{docId}": {
+      "schema": { "$ref": "#/entities/ErpFinancialRecord" },
+      "description": "Operational expenses"
+    },
+    "/erp_checks/{docId}": {
+      "schema": { "$ref": "#/entities/ErpFinancialRecord" },
+      "description": "Incoming and outgoing checks"
+    },
+    "/erp_payrolls/{docId}": {
+      "schema": { "$ref": "#/entities/ErpFinancialRecord" },
+      "description": "Technician payroll records"
+    },
+    "/erp_tickets/{docId}": {
+      "schema": { "$ref": "#/entities/ErpFinancialRecord" },
+      "description": "Maintenance support tickets"
+    },
+    "/erp_solar_systems/{docId}": {
+      "schema": { "$ref": "#/entities/ErpFinancialRecord" },
+      "description": "Pre-engineered solar system packages"
+    },
+    "/erp_currencies/{docId}": {
+      "schema": { "$ref": "#/entities/ErpFinancialRecord" },
+      "description": "Currencies and exchange rates"
+    },
+    "/erp_partners/{docId}": {
+      "schema": { "$ref": "#/entities/ErpFinancialRecord" },
+      "description": "Company partners"
+    },
+    "/erp_partner_movements/{docId}": {
+      "schema": { "$ref": "#/entities/ErpFinancialRecord" },
+      "description": "Partner equity and pocket expense movements"
+    },
+    "/erp_journal_entries/{docId}": {
+      "schema": { "$ref": "#/entities/ErpFinancialRecord" },
+      "description": "Double-entry accounting journal"
+    },
+    "/erp_contract_catalog/{docId}": {
+      "schema": { "$ref": "#/entities/ErpFinancialRecord" },
+      "description": "Contract builder equipment catalog"
+    },
+    "/erp_saved_contracts/{docId}": {
+      "schema": { "$ref": "#/entities/ErpFinancialRecord" },
+      "description": "Saved official contracts"
+    },
+    "/erp_contract_attachments/{docId}": {
+      "schema": { "$ref": "#/entities/ErpFinancialRecord" },
+      "description": "Scanned contract attachments"
+    },
+    "/erp_daily_goals/{docId}": {
+      "schema": { "$ref": "#/entities/ErpFinancialRecord" },
+      "description": "Daily operational goals"
+    },
+    "/erp_quotations/{docId}": {
+      "schema": { "$ref": "#/entities/ErpFinancialRecord" },
+      "description": "Saved customer quotations"
+    },
+    "/erp_wizard_templates/{docId}": {
+      "schema": { "$ref": "#/entities/ErpFinancialRecord" },
+      "description": "Contract wizard templates"
+    },
+    "/EnergySettings/{docId}": {
+      "schema": { "$ref": "#/entities/EnergySettings" },
+      "description": "Smart Energy Center configuration database (tariffs, panels, inverters, HV/LV batteries, production, margins)"
+    },
+    "/ai_usage_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AiUsageLog" },
+      "description": "AI Usage Logs for Smart Energy Consultant (rate limits, char counts, status, and timestamps)"
+    },
+    "/ai_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AiLog" },
+      "description": "AI Provider & Fallback Logs (timestamp, provider, status, error, responseTime, userId)"
+    },
+    "/solar_knowledge_base/{docId}": {
+      "schema": { "$ref": "#/entities/SolarKnowledgeArticle" },
+      "description": "Published solar engineering knowledge base articles (Deye, Jinko, HV Batteries, Solar articles, FAQs)"
+    },
+    "/erp_audit_logs/{docId}": {
+      "schema": { "$ref": "#/entities/ErpAuditLog" },
+      "description": "Immutable ERP audit logs (no update or delete allowed)"
+    }
+  }
+}

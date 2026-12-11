@@ -1,0 +1,2440 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>الروافد لحلول الطاقة البديلة — نظام العقود والمواصفات والموردين v5</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --navy: #06294e;
+      --navy-dark: #041c36;
+      --navy-light: #124275;
+      --orange: #f37021;
+      --orange-light: #ff8e47;
+      --orange-bg: #fff5ee;
+      --slate-bg: #f1f5f9;
+      --border: #cbd5e1;
+      --text-main: #0f172a;
+      --text-muted: #475569;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: 'Cairo', sans-serif;
+      background-color: #e2e8f0;
+      color: var(--text-main);
+      line-height: 1.65;
+      direction: rtl;
+    }
+
+    /* Top Control Bar */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      background: linear-gradient(135deg, var(--navy-dark), var(--navy));
+      color: #fff;
+      padding: 12px 20px;
+      box-shadow: 0 4px 16px rgba(6, 41, 78, 0.28);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .topbar-brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .topbar-title h1 {
+      font-size: 1.05rem;
+      font-weight: 800;
+      color: #fff;
+    }
+
+    .topbar-title span {
+      font-size: 0.78rem;
+      color: #cbd5e1;
+      display: block;
+    }
+
+    .topbar-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .btn {
+      font-family: 'Cairo', sans-serif;
+      font-size: 0.85rem;
+      font-weight: 700;
+      padding: 8px 14px;
+      border-radius: 8px;
+      border: none;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: all 0.18s ease;
+    }
+
+    .btn-primary {
+      background: var(--orange);
+      color: #fff;
+    }
+    .btn-primary:hover {
+      background: #d95d14;
+      transform: translateY(-1px);
+    }
+
+    .btn-secondary {
+      background: rgba(255, 255, 255, 0.14);
+      color: #fff;
+      border: 1px solid rgba(255, 255, 255, 0.25);
+    }
+    .btn-secondary:hover {
+      background: rgba(255, 255, 255, 0.24);
+    }
+
+    .btn-success {
+      background: #0d9488;
+      color: #fff;
+    }
+    .btn-success:hover {
+      background: #0f766e;
+    }
+
+    .btn-outline {
+      background: #fff;
+      color: var(--navy);
+      border: 1px solid var(--border);
+    }
+    .btn-outline:hover {
+      background: #f8fafc;
+      border-color: var(--navy);
+    }
+
+    .btn-danger {
+      background: #fee2e2;
+      color: #b91c1c;
+    }
+    .btn-danger:hover {
+      background: #fecaca;
+    }
+
+    .btn-sm {
+      padding: 5px 10px;
+      font-size: 0.78rem;
+    }
+
+    /* Main Workspace Layout */
+    .workspace {
+      display: grid;
+      grid-template-columns: 420px 1fr;
+      gap: 20px;
+      max-width: 1640px;
+      margin: 20px auto;
+      padding: 0 18px 40px;
+      align-items: start;
+    }
+
+    @media (max-width: 1180px) {
+      .workspace {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    /* Editor Sidebar */
+    .sidebar {
+      background: #fff;
+      border-radius: 14px;
+      box-shadow: 0 4px 20px rgba(15, 23, 42, 0.08);
+      padding: 18px;
+      position: sticky;
+      top: 76px;
+      max-height: calc(100vh - 96px);
+      overflow-y: auto;
+    }
+
+    @media (max-width: 1180px) {
+      .sidebar {
+        position: static;
+        max-height: none;
+      }
+    }
+
+    .panel-section {
+      border: 1px solid #e2e8f0;
+      border-radius: 10px;
+      padding: 14px;
+      margin-bottom: 14px;
+      background: #f8fafc;
+    }
+
+    .panel-section h3 {
+      font-size: 0.92rem;
+      font-weight: 800;
+      color: var(--navy);
+      margin-bottom: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 2px solid #e2e8f0;
+      padding-bottom: 6px;
+    }
+
+    .form-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 9px;
+    }
+
+    .form-group {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .form-group.full {
+      grid-column: 1 / -1;
+    }
+
+    label {
+      font-size: 0.76rem;
+      font-weight: 700;
+      color: var(--text-muted);
+    }
+
+    input, select, textarea {
+      font-family: 'Cairo', sans-serif;
+      font-size: 0.84rem;
+      padding: 7px 10px;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      background: #fff;
+      color: var(--text-main);
+      width: 100%;
+    }
+
+    input:focus, select:focus, textarea:focus {
+      outline: none;
+      border-color: var(--orange);
+      box-shadow: 0 0 0 3px rgba(243, 112, 33, 0.15);
+    }
+
+    .contract-type-tabs {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      margin-bottom: 10px;
+    }
+
+    .type-tab {
+      padding: 8px 6px;
+      text-align: center;
+      font-size: 0.78rem;
+      font-weight: 700;
+      border-radius: 8px;
+      border: 1.5px solid var(--border);
+      background: #fff;
+      cursor: pointer;
+      color: var(--text-muted);
+      transition: all 0.15s;
+    }
+
+    .type-tab.active {
+      background: var(--navy);
+      color: #fff;
+      border-color: var(--navy);
+    }
+
+    .kpi-strip {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      margin-top: 8px;
+    }
+
+    .kpi-card {
+      background: #fff;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      padding: 8px;
+      text-align: center;
+    }
+
+    .kpi-card .val {
+      font-size: 0.98rem;
+      font-weight: 800;
+      color: var(--navy);
+    }
+
+    .kpi-card .lbl {
+      font-size: 0.7rem;
+      color: var(--text-muted);
+      font-weight: 600;
+    }
+
+    /* Internal Profit & Supplier Liquidity Box (Hidden in Print) */
+    .internal-finance-box {
+      background: #fffbeb;
+      border: 1.5px solid #f59e0b;
+      border-radius: 10px;
+      padding: 12px;
+      margin-bottom: 14px;
+    }
+
+    .internal-finance-box h4 {
+      font-size: 0.85rem;
+      font-weight: 800;
+      color: #92400e;
+      margin-bottom: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .finance-row {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.8rem;
+      padding: 3px 0;
+      border-bottom: 1px dashed #fcd34d;
+    }
+    .finance-row:last-child {
+      border-bottom: none;
+      font-weight: 800;
+      color: #065f46;
+      padding-top: 6px;
+    }
+
+    /* Quick Interactive Add Box in Sidebar */
+    .quick-add-box {
+      background: #fff;
+      border: 1.5px dashed var(--navy-light);
+      border-radius: 9px;
+      padding: 10px;
+      margin-bottom: 10px;
+    }
+
+    .quick-add-title {
+      font-size: 0.78rem;
+      font-weight: 800;
+      color: var(--navy);
+      margin-bottom: 7px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .selected-item-card {
+      background: #fff;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      padding: 8px 10px;
+      margin-bottom: 8px;
+      font-size: 0.8rem;
+    }
+
+    .selected-item-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-weight: 700;
+      color: var(--navy);
+      gap: 6px;
+    }
+
+    .selected-item-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+      margin-top: 6px;
+      font-size: 0.74rem;
+      color: var(--text-muted);
+    }
+
+    /* A4 Document Preview Area */
+    .preview-container {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 24px;
+    }
+
+    .copy-banner {
+      background: var(--navy);
+      color: #fff;
+      padding: 6px 18px;
+      border-radius: 999px;
+      font-size: 0.82rem;
+      font-weight: 700;
+      letter-spacing: 0.3px;
+    }
+
+    .a4-page {
+      width: 210mm;
+      min-height: 297mm;
+      background: #fff;
+      box-shadow: 0 10px 30px rgba(15, 23, 42, 0.14);
+      padding: 12mm 14mm 13mm;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      position: relative;
+      border-top: 6px solid var(--navy);
+      overflow: hidden;
+    }
+
+    /* Full-Page Transparent Watermark */
+    .page-watermark {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    .page-watermark img,
+    .page-watermark svg {
+      width: 145mm;
+      max-width: 76%;
+      height: auto;
+      opacity: 0.085;
+      transform: rotate(-10deg);
+    }
+
+    .page-body,
+    .doc-footer {
+      position: relative;
+      z-index: 1;
+    }
+
+    .page-body {
+      flex: 1;
+    }
+
+    /* Letterhead Header with Larger Balanced Logo */
+    .doc-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 2.5px solid var(--navy);
+      padding-bottom: 10px;
+      margin-bottom: 13px;
+      gap: 10px;
+    }
+
+    .header-ar {
+      text-align: right;
+      flex: 1;
+    }
+
+    .header-ar h2 {
+      font-size: 1.18rem;
+      font-weight: 900;
+      color: var(--navy);
+      line-height: 1.25;
+    }
+
+    .header-ar .sub {
+      font-size: 0.78rem;
+      font-weight: 700;
+      color: var(--orange);
+    }
+
+    .header-ar .contacts {
+      font-size: 0.71rem;
+      color: var(--text-muted);
+      margin-top: 3px;
+    }
+
+    .header-logo {
+      flex-shrink: 0;
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .header-logo img.brand-logo-img {
+      width: 175px;
+      height: 102px;
+      object-fit: contain;
+      display: block;
+    }
+
+    .header-en {
+      text-align: left;
+      direction: ltr;
+      flex: 1;
+    }
+
+    .header-en h2 {
+      font-size: 0.92rem;
+      font-weight: 900;
+      color: var(--navy);
+      letter-spacing: 0.3px;
+    }
+
+    .header-en .sub {
+      font-size: 0.72rem;
+      font-weight: 700;
+      color: var(--orange);
+    }
+
+    .header-en .contacts {
+      font-size: 0.7rem;
+      color: var(--text-muted);
+      margin-top: 3px;
+    }
+
+    /* Document Title Bar */
+    .doc-title-bar {
+      background: linear-gradient(90deg, var(--navy), var(--navy-light));
+      color: #fff;
+      padding: 8px 16px;
+      border-radius: 8px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 12px;
+    }
+
+    .doc-title-bar h3 {
+      font-size: 1.05rem;
+      font-weight: 800;
+    }
+
+    .doc-meta-pills {
+      display: flex;
+      gap: 10px;
+      font-size: 0.76rem;
+      font-weight: 700;
+    }
+
+    .meta-pill {
+      background: rgba(255, 255, 255, 0.16);
+      padding: 2px 10px;
+      border-radius: 6px;
+    }
+
+    /* Tables in Contract */
+    table.contract-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-bottom: 12px;
+      font-size: 0.8rem;
+      background: rgba(255, 255, 255, 0.88);
+    }
+
+    table.contract-table th,
+    table.contract-table td {
+      border: 1px solid #94a3b8;
+      padding: 6px 9px;
+      vertical-align: middle;
+    }
+
+    table.contract-table th {
+      background: rgba(241, 245, 249, 0.92);
+      color: var(--navy);
+      font-weight: 800;
+      text-align: center;
+    }
+
+    table.contract-table td.label-col {
+      background: rgba(248, 250, 252, 0.92);
+      font-weight: 700;
+      color: var(--navy);
+      width: 18%;
+      text-align: center;
+    }
+
+    /* Legal Clauses */
+    .clause-block {
+      margin-bottom: 10px;
+    }
+
+    .clause-title {
+      font-size: 0.88rem;
+      font-weight: 800;
+      color: var(--navy);
+      background: rgba(241, 245, 249, 0.92);
+      border-right: 4px solid var(--orange);
+      padding: 3px 10px;
+      margin-bottom: 5px;
+    }
+
+    .clause-text {
+      font-size: 0.8rem;
+      color: #1e293b;
+      text-align: justify;
+      padding-right: 6px;
+    }
+
+    .clause-list {
+      padding-right: 22px;
+      font-size: 0.79rem;
+      color: #1e293b;
+    }
+
+    .clause-list li {
+      margin-bottom: 3px;
+    }
+
+    /* Summary Highlight Box */
+    .system-summary-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+      background: rgba(255, 245, 238, 0.92);
+      border: 1.5px solid var(--orange);
+      border-radius: 8px;
+      padding: 8px 10px;
+      margin-bottom: 12px;
+      text-align: center;
+    }
+
+    .sum-box .s-lbl {
+      font-size: 0.7rem;
+      color: var(--text-muted);
+      font-weight: 700;
+    }
+
+    .sum-box .s-val {
+      font-size: 0.92rem;
+      font-weight: 900;
+      color: var(--navy);
+    }
+
+    /* Signatures Block */
+    .signatures-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 20px;
+      margin-top: 14px;
+      padding-top: 10px;
+      border-top: 2px solid var(--navy);
+    }
+
+    .sig-box {
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      padding: 10px 14px;
+      background: rgba(248, 250, 252, 0.9);
+      min-height: 112px;
+    }
+
+    .sig-box h4 {
+      font-size: 0.85rem;
+      font-weight: 800;
+      color: var(--navy);
+      margin-bottom: 6px;
+      border-bottom: 1px dashed #94a3b8;
+      padding-bottom: 4px;
+    }
+
+    .sig-line {
+      font-size: 0.78rem;
+      margin-bottom: 4px;
+      color: #334155;
+    }
+
+    /* Page Footer with 1/4 Numbering */
+    .doc-footer {
+      border-top: 1.5px solid var(--navy);
+      padding-top: 6px;
+      margin-top: 10px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.72rem;
+      color: var(--text-muted);
+      font-weight: 700;
+    }
+
+    .page-num-badge {
+      background: var(--navy);
+      color: #fff;
+      padding: 2px 10px;
+      border-radius: 6px;
+      font-weight: 800;
+      font-size: 0.76rem;
+    }
+
+    /* Interactive Modal */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.65);
+      z-index: 200;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+
+    .modal-backdrop.open {
+      display: flex;
+    }
+
+    .modal-card {
+      background: #fff;
+      border-radius: 14px;
+      width: 100%;
+      max-width: 1080px;
+      max-height: 92vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.3);
+    }
+
+    .modal-header {
+      background: var(--navy);
+      color: #fff;
+      padding: 14px 20px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .modal-header h3 {
+      font-size: 1.05rem;
+      font-weight: 800;
+    }
+
+    .modal-body {
+      padding: 18px;
+      overflow-y: auto;
+      flex: 1;
+    }
+
+    .modal-footer {
+      padding: 12px 20px;
+      background: #f8fafc;
+      border-top: 1px solid #e2e8f0;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .mode-switch-bar {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 14px;
+      flex-wrap: wrap;
+    }
+
+    .mode-pill-btn {
+      padding: 8px 16px;
+      border-radius: 8px;
+      border: 1.5px solid var(--border);
+      background: #fff;
+      color: var(--navy);
+      font-family: 'Cairo', sans-serif;
+      font-weight: 800;
+      font-size: 0.84rem;
+      cursor: pointer;
+    }
+
+    .mode-pill-btn.active {
+      background: var(--orange);
+      color: #fff;
+      border-color: var(--orange);
+    }
+
+    .catalog-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+      gap: 12px;
+      margin-top: 12px;
+    }
+
+    .catalog-card {
+      border: 1.5px solid #cbd5e1;
+      border-radius: 10px;
+      padding: 12px;
+      background: #fff;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .catalog-card.selected {
+      border-color: var(--orange);
+      background: #fffaf5;
+    }
+
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.7rem;
+      font-weight: 700;
+    }
+
+    .badge-cash {
+      background: #fee2e2;
+      color: #991b1b;
+    }
+
+    .badge-cheque {
+      background: #dcfce7;
+      color: #166534;
+    }
+
+    .badge-credit {
+      background: #dbeafe;
+      color: #1e40af;
+    }
+
+    .badge-cat {
+      background: #e2e8f0;
+      color: var(--navy);
+    }
+
+    .supplier-pill {
+      border: 1px solid #e2e8f0;
+      border-radius: 7px;
+      padding: 6px 8px;
+      margin-top: 5px;
+      background: #f8fafc;
+      font-size: 0.75rem;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+    }
+
+    /* Print Rules */
+    @page {
+      size: A4 portrait;
+      margin: 0;
+    }
+
+    @media print {
+      html, body {
+        background: #fff !important;
+        width: 210mm !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+      }
+      .topbar, .sidebar, .copy-banner, .modal-backdrop {
+        display: none !important;
+      }
+      .workspace {
+        display: block !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        width: 210mm !important;
+        max-width: 210mm !important;
+      }
+      .preview-container {
+        display: block !important;
+        gap: 0 !important;
+        width: 210mm !important;
+      }
+      .a4-page {
+        box-shadow: none !important;
+        margin: 0 !important;
+        width: 210mm !important;
+        min-height: 296mm !important;
+        height: auto !important;
+        max-height: none !important;
+        overflow: visible !important;
+        page-break-inside: avoid;
+        break-inside: avoid;
+        page-break-after: always;
+        break-after: page;
+      }
+      .preview-container .a4-page:last-of-type {
+        page-break-after: auto !important;
+        break-after: auto !important;
+      }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Top Navigation & Actions -->
+  <header class="topbar">
+    <div class="topbar-brand">
+      <svg width="46" height="46" viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">
+        <circle cx="60" cy="60" r="56" fill="#ffffff"/>
+        <path d="M74 20 L78 32 L90 27 L83 38 L95 44 L82 48 L87 60 L75 54" fill="none" stroke="#f37021" stroke-width="4" stroke-linecap="round"/>
+        <circle cx="66" cy="44" r="14" fill="#f37021"/>
+        <line x1="42" y1="54" x2="42" y2="24" stroke="#06294e" stroke-width="4" stroke-linecap="round"/>
+        <path d="M42 24 L28 16 M42 24 L54 14 M42 24 L42 38" stroke="#06294e" stroke-width="3" stroke-linecap="round"/>
+        <path d="M35 88 L46 42 L74 42 C86 42 90 56 78 63 L88 88 L73 88 L64 66 L54 66 L49 88 Z" fill="#06294e"/>
+        <path d="M22 92 Q60 76 98 92" fill="none" stroke="#f37021" stroke-width="5" stroke-linecap="round"/>
+      </svg>
+      <div class="topbar-title">
+        <h1>الروافد لحلول الطاقة البديلة</h1>
+        <span>RAWAFED ENERGY SOLUTIONS — أنظمة الطاقة الشمسية وطاقة الرياح وتخزين الطاقة</span>
+      </div>
+    </div>
+
+    <div class="topbar-actions">
+      <select id="currencySelect" onchange="updateState('currency', this.value)" style="width:auto; font-weight:700;">
+        <option value="ILS">العملة: شيكل (₪)</option>
+        <option value="USD">العملة: دولار ($)</option>
+        <option value="JOD">العملة: دينار (د.أ)</option>
+      </select>
+
+      <select id="copiesSelect" onchange="updateState('copies', parseInt(this.value))" style="width:auto; font-weight:700;">
+        <option value="2">إصدار نسختين (عقدين للطرفين)</option>
+        <option value="1">نسخة واحدة فقط</option>
+      </select>
+
+      <label class="btn btn-outline btn-sm" style="cursor:pointer; margin:0;">
+        🖼️ تحميل صورة الشعار
+        <input type="file" id="logoFileInput" accept="image/*" style="display:none;" onchange="handleLogoUpload(this)" />
+      </label>
+
+      <button class="btn btn-success" onclick="openCatalogModal('goods')">
+        ⚡ إدارة البضائع والموردين
+      </button>
+
+      <button class="btn btn-primary" onclick="window.print()">
+        🖨️ طباعة / حفظ PDF
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Workspace -->
+  <div class="workspace">
+
+    <!-- Left Control Panel -->
+    <aside class="sidebar">
+
+      <!-- Contract Type Selector -->
+      <div class="panel-section">
+        <h3>1. نوع العقد والإعدادات الأساسية</h3>
+        <div class="contract-type-tabs">
+          <div class="type-tab active" id="tab-supply" onclick="setContractType('supply')">
+            عقد شراء وتوريد<br><small>(8 مواد قانونية)</small>
+          </div>
+          <div class="type-tab" id="tab-turnkey" onclick="setContractType('turnkey')">
+            توريد وتركيب وتشغيل<br><small>(12 مادة شاملة)</small>
+          </div>
+          <div class="type-tab" id="tab-maintenance" onclick="setContractType('maintenance')">
+            عقد صيانة دورية<br><small>(8 مواد وقائية)</small>
+          </div>
+        </div>
+
+        <div class="form-grid">
+          <div class="form-group">
+            <label>رقم العقد</label>
+            <input type="text" id="contractNumber" value="RWF-2026-104" oninput="updateState('contractNumber', this.value)" />
+          </div>
+          <div class="form-group">
+            <label>تاريخ التحرير</label>
+            <input type="date" id="contractDate" value="2026-11-27" oninput="updateState('contractDate', this.value)" />
+          </div>
+          <div class="form-group full">
+            <label>مكان التوقيع</label>
+            <input type="text" id="signingLocation" value="الخليل - فلسطين" oninput="updateState('signingLocation', this.value)" />
+          </div>
+        </div>
+      </div>
+
+      <!-- Client Details -->
+      <div class="panel-section">
+        <h3>2. بيانات الطرف الثاني (المشتري / العميل)</h3>
+        <div class="form-grid">
+          <div class="form-group full">
+            <label>اسم العميل / الشركة</label>
+            <input type="text" id="clientName" value="أبو محمد منير الكومي" oninput="updateState('clientName', this.value)" />
+          </div>
+          <div class="form-group">
+            <label>رقم الهوية / التسجيل</label>
+            <input type="text" id="clientId" value="904512873" oninput="updateState('clientId', this.value)" />
+          </div>
+          <div class="form-group">
+            <label>رقم الهاتف</label>
+            <input type="text" id="clientPhone" value="0590000000" oninput="updateState('clientPhone', this.value)" />
+          </div>
+          <div class="form-group full">
+            <label>العنوان وموقع التركيب</label>
+            <input type="text" id="clientAddress" value="الخليل - المنطقة الصناعية" oninput="updateState('clientAddress', this.value)" />
+          </div>
+        </div>
+      </div>
+
+      <!-- Maintenance Specific Controls -->
+      <div class="panel-section" id="maintenanceControls" style="display:none;">
+        <h3>إعدادات عقد الصيانة الدورية</h3>
+        <div class="form-grid">
+          <div class="form-group">
+            <label>عدد الزيارات السنوية</label>
+            <input type="number" id="visitsPerYear" value="6" min="1" oninput="updateState('visitsPerYear', this.value)" />
+          </div>
+          <div class="form-group">
+            <label>تاريخ بدء السريان</label>
+            <input type="date" id="maintStart" value="2026-12-01" oninput="updateState('maintStart', this.value)" />
+          </div>
+          <div class="form-group">
+            <label>تاريخ انتهاء العقد</label>
+            <input type="date" id="maintEnd" value="2027-12-01" oninput="updateState('maintEnd', this.value)" />
+          </div>
+          <div class="form-group">
+            <label>موعد إشعار التجديد</label>
+            <input type="date" id="maintRenew" value="2027-11-01" oninput="updateState('maintRenew', this.value)" />
+          </div>
+        </div>
+      </div>
+
+      <!-- System Capacities & Pricing (Total Only in Contract) -->
+      <div class="panel-section">
+        <h3>3. القدرات الفنية والقيمة الإجمالية للعقد</h3>
+        <div class="kpi-strip">
+          <div class="kpi-card">
+            <div class="val" id="kpiInverterKw">12.0 kW</div>
+            <div class="lbl">قدرة العاكس</div>
+          </div>
+          <div class="kpi-card">
+            <div class="val" id="kpiSolarKwp">10.08 kWp</div>
+            <div class="lbl">قدرة الألواح</div>
+          </div>
+          <div class="kpi-card">
+            <div class="val" id="kpiWindKw">3.0 kW</div>
+            <div class="lbl">طاقة الرياح</div>
+          </div>
+        </div>
+
+        <div class="form-grid" style="margin-top:10px;">
+          <div class="form-group">
+            <label>المبلغ الإجمالي للعقد (يظهر للزبون)</label>
+            <input type="number" id="contractTotal" value="38500" oninput="updateState('contractTotal', parseFloat(this.value)||0)" />
+          </div>
+          <div class="form-group">
+            <label>شامل / غير شامل الضريبة</label>
+            <select id="taxMode" onchange="updateState('taxMode', this.value)">
+              <option value="inclusive">شامل ضريبة القيمة المضافة</option>
+              <option value="exclusive">يضاف 16% ضريبة القيمة المضافة</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>الدفعة الأولى (عند التوقيع)</label>
+            <input type="number" id="downPayment" value="20000" oninput="updateState('downPayment', parseFloat(this.value)||0)" />
+          </div>
+          <div class="form-group">
+            <label>عدد الأقساط المتبقية</label>
+            <input type="number" id="installmentsCount" value="3" min="0" oninput="updateState('installmentsCount', parseInt(this.value)||0)" />
+          </div>
+          <div class="form-group full">
+            <label>آلية السداد وتواريخ الاستحقاق</label>
+            <input type="text" id="paymentNotes" value="دفعة أولى نقداً عند التوقيع، والباقي بموجب شيكات بنكية شهرية متتالية" oninput="updateState('paymentNotes', this.value)" />
+          </div>
+        </div>
+      </div>
+
+      <!-- Internal Supplier Cost & Payment Terms Summary (Hidden from Customer) -->
+      <div class="internal-finance-box">
+        <h4>
+          <span>🔒 ملخص الموردين والربحية (سري للإدارة فقط)</span>
+        </h4>
+        <div class="finance-row">
+          <span>إجمالي تكلفة الموردين (نقدي فقط):</span>
+          <strong id="finCashOnly">0</strong>
+        </div>
+        <div class="finance-row">
+          <span>إجمالي تكلفة الموردين (يقبل شيكات / آجل):</span>
+          <strong id="finDeferred">0</strong>
+        </div>
+        <div class="finance-row">
+          <span>إجمالي التكلفة التقديرية للبضائع:</span>
+          <strong id="finTotalCost">0</strong>
+        </div>
+        <div class="finance-row">
+          <span>صافي الهامش الربحي المتوقع:</span>
+          <strong id="finNetProfit">0</strong>
+        </div>
+      </div>
+
+      <!-- Interactive Goods & Suppliers Section -->
+      <div class="panel-section">
+        <h3>
+          <span>4. البضائع والموردون في الملحق (1)</span>
+          <button class="btn btn-success btn-sm" onclick="openCatalogModal('suppliers')">+ مورد جديد</button>
+        </h3>
+
+        <!-- Quick Interactive Add Bar -->
+        <div class="quick-add-box">
+          <div class="quick-add-title">
+            <span>⚡ إضافة سريعة لبند إلى العقد</span>
+            <button class="btn btn-outline btn-sm" style="padding:2px 8px; font-size:0.72rem;" onclick="openCatalogModal('goods')">+ صنف جديد</button>
+          </div>
+          <div class="form-grid" style="grid-template-columns: 1fr 68px auto; gap:6px; align-items:end;">
+            <div class="form-group">
+              <label>اختر البضاعة / المعدة</label>
+              <select id="quickEqSelect" onchange="syncQuickSupplierSelect()"></select>
+            </div>
+            <div class="form-group">
+              <label>الكمية</label>
+              <input type="number" id="quickQtyInput" value="1" min="1" />
+            </div>
+            <button class="btn btn-primary btn-sm" style="height:33px;" onclick="quickAddItem()">إضافة</button>
+          </div>
+          <div class="form-group" style="margin-top:6px;">
+            <label>المورد وشروط الدفع (للحساب الداخلي)</label>
+            <select id="quickSupSelect"></select>
+          </div>
+        </div>
+
+        <div id="selectedItemsList"></div>
+      </div>
+
+    </aside>
+
+    <!-- Right A4 Contract Preview -->
+    <main class="preview-container" id="previewContainer">
+      <!-- Rendered dynamically by JS -->
+    </main>
+
+  </div>
+
+  <!-- Interactive Goods & Suppliers Manager Modal -->
+  <div class="modal-backdrop" id="catalogModal">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>إدارة البضائع والموردين وشروط الدفع (نقدي / شيكات / آجل)</h3>
+        <button class="btn btn-secondary btn-sm" onclick="closeCatalogModal()">✕ إغلاق</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="mode-switch-bar">
+          <button class="mode-pill-btn active" id="modeBtn-goods" onclick="switchModalTab('goods')">
+            ⚡ إضافة وإدارة البضائع والمعدات
+          </button>
+          <button class="mode-pill-btn" id="modeBtn-suppliers" onclick="switchModalTab('suppliers')">
+            🏢 إدارة الموردين وأسعارهم وشروط الدفع
+          </button>
+        </div>
+
+        <!-- Tab 1: Add & Manage Goods -->
+        <div id="modalTab-goods">
+          <div class="panel-section" style="background:#f1f5f9;">
+            <h3>➕ إضافة بضاعة / معدة جديدة وربطها بمورد</h3>
+            <div class="form-grid" style="grid-template-columns: repeat(4, 1fr);">
+              <div class="form-group">
+                <label>التصنيف</label>
+                <select id="newEqCategory">
+                  <option value="ألواح شمسية">ألواح شمسية</option>
+                  <option value="طاقة الرياح">طاقة الرياح (توربينات ومنظمات)</option>
+                  <option value="عواكس (Inverters)">عواكس (Inverters)</option>
+                  <option value="بطاريات (BESS)">بطاريات (BESS)</option>
+                  <option value="قواطع وحماية">قواطع وحماية (AC/DC/SPD)</option>
+                  <option value="هياكل وتركيب">هياكل وكوابل وتركيب</option>
+                </select>
+              </div>
+              <div class="form-group" style="grid-column: span 2;">
+                <label>اسم البضاعة والمواصفات الفنية</label>
+                <input type="text" id="newEqName" placeholder="مثال: توربين رياح 5kW أو قاطع DC 1000V أو بطارية ليثيوم" />
+              </div>
+              <div class="form-group">
+                <label>الكفالة</label>
+                <input type="text" id="newEqWarranty" value="5 سنوات" />
+              </div>
+              <div class="form-group">
+                <label>نوع القدرة المؤثرة</label>
+                <select id="newEqPowerType" onchange="togglePowerInput()">
+                  <option value="none">بدون قدرة إنتاجية</option>
+                  <option value="solar_w">لوح شمسي (واط W)</option>
+                  <option value="inverter_kw">عاكس (كيلوواط kW)</option>
+                  <option value="wind_kw">توربين رياح (كيلوواط kW)</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label>قيمة القدرة الرقمية</label>
+                <input type="number" id="newEqPower" value="0" min="0" />
+              </div>
+              <div class="form-group">
+                <label>اختر مورداً من القائمة</label>
+                <select id="newEqSupplierSelect" onchange="toggleInlineSupplierFields()"></select>
+              </div>
+              <div class="form-group">
+                <label>سعر التكلفة من المورد</label>
+                <input type="number" id="newEqCost" value="1000" min="0" />
+              </div>
+
+              <!-- Inline new supplier fields if user selects "+ مورد جديد" -->
+              <div id="inlineNewSupplierBox" class="form-group full" style="display:none; background:#fff; padding:10px; border-radius:8px; border:1px solid #cbd5e1;">
+                <div class="form-grid" style="grid-template-columns: 2fr 1fr 1fr;">
+                  <div class="form-group">
+                    <label>اسم المورد الجديد</label>
+                    <input type="text" id="inlineSupName" placeholder="مثال: شركة النور للطاقة" />
+                  </div>
+                  <div class="form-group">
+                    <label>طريقة الدفع للمورد</label>
+                    <select id="inlineSupTerm">
+                      <option value="cheque">يقبل شيكات (دفع آجل)</option>
+                      <option value="cash">نقدي فقط (Cash Only)</option>
+                      <option value="credit">ذمم / آجل</option>
+                    </select>
+                  </div>
+                  <div class="form-group">
+                    <label>مدة الأجل (أيام)</label>
+                    <input type="number" id="inlineSupDays" value="60" min="0" />
+                  </div>
+                </div>
+              </div>
+
+              <div class="form-group full" style="align-items:flex-end;">
+                <button class="btn btn-primary" onclick="addNewEquipment()">حفظ البضاعة وإضافتها للعقد</button>
+              </div>
+            </div>
+          </div>
+
+          <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:10px;">
+            <strong>تصفية حسب الفئة:</strong>
+            <select id="catalogFilter" onchange="renderCatalogGrid()" style="width:auto;">
+              <option value="ALL">جميع البضائع</option>
+              <option value="ألواح شمسية">ألواح شمسية</option>
+              <option value="طاقة الرياح">طاقة الرياح</option>
+              <option value="عواكس (Inverters)">عواكس (Inverters)</option>
+              <option value="بطاريات (BESS)">بطاريات (BESS)</option>
+              <option value="قواطع وحماية">قواطع وحماية</option>
+              <option value="هياكل وتركيب">هياكل وتركيب</option>
+            </select>
+          </div>
+
+          <div class="catalog-grid" id="catalogGrid"></div>
+        </div>
+
+        <!-- Tab 2: Dedicated Interactive Supplier & Payment Terms Manager -->
+        <div id="modalTab-suppliers" style="display:none;">
+          <div class="panel-section" style="background:#f1f5f9;">
+            <h3>🏢 إضافة مورد جديد وتحديد طريقة الدفع (نقدي / شيكات / آجل)</h3>
+            <div class="form-grid" style="grid-template-columns: 2fr 1fr 1fr 1fr auto; align-items:end;">
+              <div class="form-group">
+                <label>اسم المورد / الشركة</label>
+                <input type="text" id="supMgrName" placeholder="مثال: مستودع الأمل للطاقة" />
+              </div>
+              <div class="form-group">
+                <label>طريقة الدفع للمورد</label>
+                <select id="supMgrTerm">
+                  <option value="cheque">يقبل شيكات (آجل)</option>
+                  <option value="cash">نقدي فقط (Cash Only)</option>
+                  <option value="credit">ذمم / آجل بدون شيك</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label>مدة الأجل (أيام)</label>
+                <input type="number" id="supMgrDays" value="60" min="0" />
+              </div>
+              <div class="form-group">
+                <label>ربط ببضاعة (اختياري)</label>
+                <select id="supMgrLinkEq"></select>
+              </div>
+              <button class="btn btn-success" onclick="saveStandaloneSupplier()">+ حفظ المورد</button>
+            </div>
+          </div>
+
+          <div id="suppliersDirectoryList" class="catalog-grid"></div>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <span style="font-size:0.8rem; color:var(--text-muted);">
+          يتم تحديث الملحق رقم (1) وحسابات الموردين والربحية فوراً.
+        </span>
+        <button class="btn btn-primary" onclick="closeCatalogModal()">اعتماد وإغلاق</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const DEFAULT_SUPPLIERS = [
+      { id: 'sup-jinko-agent', name: 'وكيل Jinko المعتمد - الخليل', term: 'cheque', days: 60 },
+      { id: 'sup-fast-cash', name: 'مستودع الطاقة السريع (نقدي)', term: 'cash', days: 0 },
+      { id: 'sup-wind-horizons', name: 'شركة الآفاق للحلول الريحية', term: 'cheque', days: 90 },
+      { id: 'sup-deye-main', name: 'المستودع الرئيسي - Deye', term: 'cheque', days: 60 },
+      { id: 'sup-breakers-ind', name: 'شركة القواطع الصناعية', term: 'cheque', days: 30 },
+      { id: 'sup-panels-board', name: 'مورد اللوحات الكهربائية', term: 'cheque', days: 45 },
+      { id: 'sup-steel-hebron', name: 'مشغل الحديد والهياكل - الخليل', term: 'cash', days: 0 }
+    ];
+
+    const DEFAULT_CATALOG = [
+      {
+        id: 'eq-solar-jinko-720',
+        category: 'ألواح شمسية',
+        name: 'ألواح شمسية ماركة JINKO بقدرة 720 واط N-Type ثنائية الوجه عالية الكفاءة',
+        warranty: '12 سنة مصنعية + 25 سنة كفالة إنتاج',
+        power: 720,
+        powerType: 'solar_w',
+        suppliers: [
+          { supplierId: 'sup-jinko-agent', name: 'وكيل Jinko المعتمد - الخليل', cost: 380, term: 'cheque', days: 60 },
+          { supplierId: 'sup-fast-cash', name: 'مستودع الطاقة السريع (نقدي)', cost: 365, term: 'cash', days: 0 }
+        ]
+      },
+      {
+        id: 'eq-wind-turbine-3kw',
+        category: 'طاقة الرياح',
+        name: 'توربين رياح عمودي (VAWT) منخفض الضجيج بقدرة 3 كيلوواط (48V/220V) مع مكابح كهرومغناطيسية',
+        warranty: '5 سنوات كفالة مصنعية',
+        power: 3,
+        powerType: 'wind_kw',
+        suppliers: [
+          { supplierId: 'sup-wind-horizons', name: 'شركة الآفاق للحلول الريحية', cost: 4200, term: 'cheque', days: 90 },
+          { supplierId: 'sup-fast-cash', name: 'مستودع الطاقة السريع (نقدي)', cost: 3900, term: 'cash', days: 0 }
+        ]
+      },
+      {
+        id: 'eq-wind-controller',
+        category: 'طاقة الرياح',
+        name: 'منظم شحن هجين (Wind + Solar Hybrid MPPT Controller) بقدرة 5kW مع مقاومة تفريغ Dump Load',
+        warranty: '3 سنوات استبدال',
+        power: 0,
+        powerType: 'none',
+        suppliers: [
+          { supplierId: 'sup-wind-horizons', name: 'شركة الآفاق للحلول الريحية', cost: 1150, term: 'cheque', days: 60 }
+        ]
+      },
+      {
+        id: 'eq-inv-deye-12kw',
+        category: 'عواكس (Inverters)',
+        name: 'عاكس هجين (Hybrid Inverter) ماركة Deye بقدرة 12 كيلوواط (1 فاز / 3 فاز) مع Wi-Fi',
+        warranty: '5 سنوات كفالة الوكيل',
+        power: 12,
+        powerType: 'inverter_kw',
+        suppliers: [
+          { supplierId: 'sup-deye-main', name: 'المستودع الرئيسي - Deye', cost: 6100, term: 'cheque', days: 60 },
+          { supplierId: 'sup-fast-cash', name: 'مستودع الطاقة السريع (نقدي)', cost: 5850, term: 'cash', days: 0 }
+        ]
+      },
+      {
+        id: 'eq-bat-deye-16',
+        category: 'بطاريات (BESS)',
+        name: 'بطارية ليثيوم فوسفات الحديد ماركة Deye SE-F16 بسعة تخزين 16 kWh (LiFePO4)',
+        warranty: '5 سنوات / 6000 دورة شحن',
+        power: 0,
+        powerType: 'none',
+        suppliers: [
+          { supplierId: 'sup-deye-main', name: 'المستودع الرئيسي - Deye', cost: 6000, term: 'cheque', days: 90 },
+          { supplierId: 'sup-fast-cash', name: 'مستودع الطاقة السريع (نقدي)', cost: 5750, term: 'cash', days: 0 }
+        ]
+      },
+      {
+        id: 'eq-brk-dc-1000v',
+        category: 'قواطع وحماية',
+        name: 'قاطع تيار مستمر DC MCB 1000V (2P/4P) + فيوزات حماية الألواح DC Fuse Holders',
+        warranty: '5 سنوات استبدال',
+        power: 0,
+        powerType: 'none',
+        suppliers: [
+          { supplierId: 'sup-breakers-ind', name: 'شركة القواطع الصناعية', cost: 350, term: 'cheque', days: 30 }
+        ]
+      },
+      {
+        id: 'eq-brk-spd',
+        category: 'قواطع وحماية',
+        name: 'مانع صواعق وحماية من ارتفاع الجهد (DC & AC Surge Protection Device - SPD Type 2)',
+        warranty: '5 سنوات استبدال',
+        power: 0,
+        powerType: 'none',
+        suppliers: [
+          { supplierId: 'sup-breakers-ind', name: 'شركة القواطع الصناعية', cost: 420, term: 'cash', days: 0 }
+        ]
+      },
+      {
+        id: 'eq-brk-ats',
+        category: 'قواطع وحماية',
+        name: 'مفتاح تحويل أوتوماتيكي (ATS) + قاطع بطاريات رئيسي DC MCCB 250A + لوحة توزيع معدنية IP65',
+        warranty: '5 سنوات كفالة',
+        power: 0,
+        powerType: 'none',
+        suppliers: [
+          { supplierId: 'sup-panels-board', name: 'مورد اللوحات الكهربائية', cost: 950, term: 'cheque', days: 45 }
+        ]
+      },
+      {
+        id: 'eq-mount-struct',
+        category: 'هياكل وتركيب',
+        name: 'هياكل معدنية مجلفنة على الساخن مقاومة للصدأ + برج تثبيت التوربين + كوابل شمسية 6mm²',
+        warranty: '10 سنوات ضد التآكل والصدأ',
+        power: 0,
+        powerType: 'none',
+        suppliers: [
+          { supplierId: 'sup-steel-hebron', name: 'مشغل الحديد والهياكل - الخليل', cost: 2100, term: 'cash', days: 0 }
+        ]
+      }
+    ];
+
+    let state = {
+      contractType: 'supply',
+      currency: 'ILS',
+      copies: 2,
+      contractNumber: 'RWF-2026-104',
+      contractDate: '2026-11-27',
+      signingLocation: 'الخليل - فلسطين',
+      logoDataUrl: localStorage.getItem('rawafid_logo_v1') || '',
+      clientName: 'أبو محمد منير الكومي',
+      clientId: '904512873',
+      clientPhone: '0590000000',
+      clientAddress: 'الخليل - المنطقة الصناعية',
+      visitsPerYear: 6,
+      maintStart: '2026-12-01',
+      maintEnd: '2027-12-01',
+      maintRenew: '2027-11-01',
+      contractTotal: 38500,
+      taxMode: 'inclusive',
+      downPayment: 20000,
+      installmentsCount: 3,
+      paymentNotes: 'دفعة أولى نقداً عند التوقيع، والباقي بموجب شيكات بنكية شهرية متتالية',
+      suppliersDirectory: JSON.parse(localStorage.getItem('rawafid_suppliers_v1')) || DEFAULT_SUPPLIERS,
+      catalog: JSON.parse(localStorage.getItem('rawafid_catalog_v3')) || DEFAULT_CATALOG,
+      selectedItems: [
+        { eqId: 'eq-inv-deye-12kw', qty: 1, supplierId: 'sup-deye-main' },
+        { eqId: 'eq-solar-jinko-720', qty: 14, supplierId: 'sup-jinko-agent' },
+        { eqId: 'eq-wind-turbine-3kw', qty: 1, supplierId: 'sup-wind-horizons' },
+        { eqId: 'eq-bat-deye-16', qty: 2, supplierId: 'sup-deye-main' },
+        { eqId: 'eq-brk-dc-1000v', qty: 1, supplierId: 'sup-breakers-ind' },
+        { eqId: 'eq-brk-ats', qty: 1, supplierId: 'sup-panels-board' },
+        { eqId: 'eq-mount-struct', qty: 1, supplierId: 'sup-steel-hebron' }
+      ]
+    };
+
+    const CURRENCY_META = {
+      ILS: { symbol: '₪', name: 'شيكل إسرائيلي جديد (ILS)' },
+      USD: { symbol: '$', name: 'دولار أمريكي (USD)' },
+      JOD: { symbol: 'د.أ', name: 'دينار أردني (JOD)' }
+    };
+
+    function formatMoney(amount) {
+      const sym = CURRENCY_META[state.currency].symbol;
+      return `${Number(amount || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })} ${sym}`;
+    }
+
+    function saveData() {
+      localStorage.setItem('rawafid_catalog_v3', JSON.stringify(state.catalog));
+      localStorage.setItem('rawafid_suppliers_v1', JSON.stringify(state.suppliersDirectory));
+    }
+
+    function updateState(key, val) {
+      state[key] = val;
+      renderAll();
+    }
+
+    function setContractType(type) {
+      state.contractType = type;
+      document.querySelectorAll('.type-tab').forEach(el => el.classList.remove('active'));
+      document.getElementById(`tab-${type}`).classList.add('active');
+      document.getElementById('maintenanceControls').style.display = type === 'maintenance' ? 'block' : 'none';
+      renderAll();
+    }
+
+    function computeMetrics() {
+      let inverterKw = 0;
+      let solarWatts = 0;
+      let windKw = 0;
+      let cashOnlyCost = 0;
+      let deferredCost = 0;
+
+      state.selectedItems.forEach(item => {
+        const eq = state.catalog.find(c => c.id === item.eqId);
+        if (!eq) return;
+        const qty = Number(item.qty) || 0;
+        if (eq.powerType === 'inverter_kw') inverterKw += (Number(eq.power) || 0) * qty;
+        if (eq.powerType === 'solar_w') solarWatts += (Number(eq.power) || 0) * qty;
+        if (eq.powerType === 'wind_kw') windKw += (Number(eq.power) || 0) * qty;
+
+        const sup = (eq.suppliers || []).find(s => s.supplierId === item.supplierId) || (eq.suppliers && eq.suppliers[0]);
+        if (sup) {
+          const lineCost = (Number(sup.cost) || 0) * qty;
+          if (sup.term === 'cash') cashOnlyCost += lineCost;
+          else deferredCost += lineCost;
+        }
+      });
+
+      const solarKwp = solarWatts / 1000;
+      const totalCost = cashOnlyCost + deferredCost;
+      const netProfit = (Number(state.contractTotal) || 0) - totalCost;
+
+      return { inverterKw, solarKwp, windKw, cashOnlyCost, deferredCost, totalCost, netProfit };
+    }
+
+    function renderQuickAddControls() {
+      const eqSel = document.getElementById('quickEqSelect');
+      const currentEqVal = eqSel.value;
+      eqSel.innerHTML = state.catalog.map(eq =>
+        `<option value="${eq.id}">${eq.category}: ${eq.name}</option>`
+      ).join('');
+      if (currentEqVal && state.catalog.some(e => e.id === currentEqVal)) {
+        eqSel.value = currentEqVal;
+      }
+      syncQuickSupplierSelect();
+    }
+
+    function syncQuickSupplierSelect() {
+      const eqId = document.getElementById('quickEqSelect').value;
+      const eq = state.catalog.find(e => e.id === eqId);
+      const supSel = document.getElementById('quickSupSelect');
+      if (!eq) {
+        supSel.innerHTML = '';
+        return;
+      }
+      supSel.innerHTML = (eq.suppliers || []).map(s => {
+        const termText = s.term === 'cash' ? 'نقدي فقط' : (s.term === 'cheque' ? `شيكات ${s.days} يوم` : `آجل ${s.days} يوم`);
+        return `<option value="${s.supplierId}">${s.name} — ${formatMoney(s.cost)} (${termText})</option>`;
+      }).join('');
+    }
+
+    function quickAddItem() {
+      const eqId = document.getElementById('quickEqSelect').value;
+      const qty = Math.max(1, parseInt(document.getElementById('quickQtyInput').value) || 1);
+      const supplierId = document.getElementById('quickSupSelect').value;
+      if (!eqId) return;
+
+      const existing = state.selectedItems.find(i => i.eqId === eqId);
+      if (existing) {
+        existing.qty += qty;
+        if (supplierId) existing.supplierId = supplierId;
+      } else {
+        state.selectedItems.push({ eqId, qty, supplierId });
+      }
+      document.getElementById('quickQtyInput').value = 1;
+      renderAll();
+    }
+
+    function renderSidebar() {
+      const m = computeMetrics();
+      document.getElementById('kpiInverterKw').textContent = `${m.inverterKw.toFixed(1)} kW`;
+      document.getElementById('kpiSolarKwp').textContent = `${m.solarKwp.toFixed(2)} kWp`;
+      document.getElementById('kpiWindKw').textContent = `${m.windKw.toFixed(1)} kW`;
+
+      document.getElementById('finCashOnly').textContent = formatMoney(m.cashOnlyCost);
+      document.getElementById('finDeferred').textContent = formatMoney(m.deferredCost);
+      document.getElementById('finTotalCost').textContent = formatMoney(m.totalCost);
+      document.getElementById('finNetProfit').textContent = formatMoney(m.netProfit);
+
+      renderQuickAddControls();
+
+      const listEl = document.getElementById('selectedItemsList');
+      if (state.selectedItems.length === 0) {
+        listEl.innerHTML = `<div style="font-size:0.8rem; color:#64748b; text-align:center; padding:12px;">لم يتم إضافة أي بضائع بعد. استخدم الإضافة السريعة بالأعلى.</div>`;
+        return;
+      }
+
+      listEl.innerHTML = state.selectedItems.map((item, idx) => {
+        const eq = state.catalog.find(c => c.id === item.eqId);
+        if (!eq) return '';
+        const supOptions = (eq.suppliers || []).map(s => {
+          const termLabel = s.term === 'cash' ? 'نقدي فقط' : (s.term === 'cheque' ? `شيكات ${s.days} يوم` : `آجل ${s.days} يوم`);
+          return `<option value="${s.supplierId}" ${s.supplierId === item.supplierId ? 'selected' : ''}>${s.name} (${formatMoney(s.cost)} - ${termLabel})</option>`;
+        }).join('');
+
+        return `
+          <div class="selected-item-card">
+            <div class="selected-item-top">
+              <span>${idx + 1}. ${eq.name}</span>
+              <button class="btn btn-danger btn-sm" onclick="removeSelectedItem('${item.eqId}')">حذف</button>
+            </div>
+            <div class="selected-item-meta">
+              <label>الكمية:</label>
+              <input type="number" min="1" value="${item.qty}" style="width:62px; padding:3px 6px;" onchange="updateItemQty('${item.eqId}', this.value)" />
+              <label>المورد:</label>
+              <select style="flex:1; padding:3px 6px;" onchange="updateItemSupplier('${item.eqId}', this.value)">
+                ${supOptions}
+              </select>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function updateItemQty(eqId, qty) {
+      const it = state.selectedItems.find(i => i.eqId === eqId);
+      if (it) it.qty = Math.max(1, parseInt(qty) || 1);
+      renderAll();
+    }
+
+    function updateItemSupplier(eqId, supId) {
+      const it = state.selectedItems.find(i => i.eqId === eqId);
+      if (it) it.supplierId = supId;
+      renderAll();
+    }
+
+    function removeSelectedItem(eqId) {
+      state.selectedItems = state.selectedItems.filter(i => i.eqId !== eqId);
+      renderAll();
+    }
+
+    function toggleSelectEquipment(eqId) {
+      const exists = state.selectedItems.find(i => i.eqId === eqId);
+      if (exists) {
+        state.selectedItems = state.selectedItems.filter(i => i.eqId !== eqId);
+      } else {
+        const eq = state.catalog.find(c => c.id === eqId);
+        const defaultSup = eq && eq.suppliers && eq.suppliers[0] ? eq.suppliers[0].supplierId : '';
+        state.selectedItems.push({ eqId, qty: 1, supplierId: defaultSup });
+      }
+      renderCatalogGrid();
+      renderAll();
+    }
+
+    function togglePowerInput() {
+      const pType = document.getElementById('newEqPowerType').value;
+      const pInput = document.getElementById('newEqPower');
+      if (pType === 'none') {
+        pInput.value = 0;
+        pInput.disabled = true;
+      } else {
+        pInput.disabled = false;
+        if (Number(pInput.value) === 0) {
+          pInput.value = pType === 'solar_w' ? 720 : (pType === 'inverter_kw' ? 12 : 3);
+        }
+      }
+    }
+
+    function toggleInlineSupplierFields() {
+      const val = document.getElementById('newEqSupplierSelect').value;
+      document.getElementById('inlineNewSupplierBox').style.display = val === '__NEW__' ? 'block' : 'none';
+    }
+
+    function populateModalSupplierSelects() {
+      const supSel = document.getElementById('newEqSupplierSelect');
+      supSel.innerHTML =
+        state.suppliersDirectory.map(s => {
+          const termText = s.term === 'cash' ? 'نقدي فقط' : (s.term === 'cheque' ? `شيكات ${s.days} يوم` : `آجل ${s.days} يوم`);
+          return `<option value="${s.id}">${s.name} (${termText})</option>`;
+        }).join('') +
+        `<option value="__NEW__">+ إضافة مورد جديد مباشرة...</option>`;
+
+      const linkEqSel = document.getElementById('supMgrLinkEq');
+      linkEqSel.innerHTML =
+        `<option value="">— بدون ربط مباشر —</option>` +
+        state.catalog.map(eq => `<option value="${eq.id}">${eq.name}</option>`).join('');
+    }
+
+    function addNewEquipment() {
+      const category = document.getElementById('newEqCategory').value;
+      const name = document.getElementById('newEqName').value.trim();
+      if (!name) {
+        alert('يرجى إدخال اسم البضاعة والمواصفات.');
+        return;
+      }
+      const warranty = document.getElementById('newEqWarranty').value.trim() || '5 سنوات';
+      const powerType = document.getElementById('newEqPowerType').value;
+      const power = powerType === 'none' ? 0 : (parseFloat(document.getElementById('newEqPower').value) || 0);
+      const cost = parseFloat(document.getElementById('newEqCost').value) || 0;
+      const chosenSupVal = document.getElementById('newEqSupplierSelect').value;
+
+      let supObj;
+      if (chosenSupVal === '__NEW__') {
+        const inlineName = document.getElementById('inlineSupName').value.trim();
+        if (!inlineName) {
+          alert('يرجى إدخال اسم المورد الجديد.');
+          return;
+        }
+        const term = document.getElementById('inlineSupTerm').value;
+        const days = term === 'cash' ? 0 : (parseInt(document.getElementById('inlineSupDays').value) || 0);
+        const newSupId = 'sup-' + Date.now();
+        state.suppliersDirectory.push({ id: newSupId, name: inlineName, term, days });
+        supObj = { supplierId: newSupId, name: inlineName, cost, term, days };
+      } else {
+        const dirSup = state.suppliersDirectory.find(s => s.id === chosenSupVal) || state.suppliersDirectory[0];
+        supObj = {
+          supplierId: dirSup.id,
+          name: dirSup.name,
+          cost,
+          term: dirSup.term,
+          days: dirSup.days
+        };
+      }
+
+      const newId = 'eq-' + Date.now();
+      state.catalog.unshift({
+        id: newId,
+        category,
+        name,
+        warranty,
+        power,
+        powerType,
+        suppliers: [supObj]
+      });
+
+      state.selectedItems.push({ eqId: newId, qty: 1, supplierId: supObj.supplierId });
+      saveData();
+
+      document.getElementById('newEqName').value = '';
+      document.getElementById('inlineSupName').value = '';
+      renderCatalogGrid();
+      renderSuppliersDirectory();
+      populateModalSupplierSelects();
+      renderAll();
+    }
+
+    function saveStandaloneSupplier() {
+      const name = document.getElementById('supMgrName').value.trim();
+      if (!name) {
+        alert('يرجى إدخال اسم المورد.');
+        return;
+      }
+      const term = document.getElementById('supMgrTerm').value;
+      const days = term === 'cash' ? 0 : (parseInt(document.getElementById('supMgrDays').value) || 0);
+      const linkedEqId = document.getElementById('supMgrLinkEq').value;
+      const supId = 'sup-' + Date.now();
+
+      state.suppliersDirectory.unshift({ id: supId, name, term, days });
+
+      if (linkedEqId) {
+        const eq = state.catalog.find(e => e.id === linkedEqId);
+        if (eq) {
+          const baseCost = eq.suppliers && eq.suppliers[0] ? eq.suppliers[0].cost : 1000;
+          eq.suppliers.push({ supplierId: supId, name, cost: baseCost, term, days });
+        }
+      }
+
+      saveData();
+      document.getElementById('supMgrName').value = '';
+      populateModalSupplierSelects();
+      renderSuppliersDirectory();
+      renderCatalogGrid();
+      renderAll();
+    }
+
+    function updateEquipmentSupplierCost(eqId, supplierId, newCost) {
+      const eq = state.catalog.find(e => e.id === eqId);
+      if (!eq) return;
+      const s = eq.suppliers.find(sp => sp.supplierId === supplierId);
+      if (s) {
+        s.cost = parseFloat(newCost) || 0;
+        saveData();
+        renderAll();
+      }
+    }
+
+    function renderSuppliersDirectory() {
+      const list = document.getElementById('suppliersDirectoryList');
+      list.innerHTML = state.suppliersDirectory.map(s => {
+        const badgeClass = s.term === 'cash' ? 'badge-cash' : (s.term === 'cheque' ? 'badge-cheque' : 'badge-credit');
+        const termText = s.term === 'cash' ? 'نقدي فقط (Cash Only)' : (s.term === 'cheque' ? `يقبل شيكات (${s.days} يوم)` : `آجل / ذمم (${s.days} يوم)`);
+        const linkedItems = state.catalog.filter(e => (e.suppliers || []).some(sp => sp.supplierId === s.id));
+
+        return `
+          <div class="catalog-card">
+            <div>
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+                <strong style="color:var(--navy); font-size:0.9rem;">${s.name}</strong>
+                <span class="badge ${badgeClass}">${termText}</span>
+              </div>
+              <div style="font-size:0.75rem; color:var(--text-muted); margin-top:6px;">
+                البضائع المرتبطة بهذا المورد (${linkedItems.length}):
+              </div>
+              <div style="margin-top:4px;">
+                ${linkedItems.length
+                  ? linkedItems.map(item => {
+                      const sp = item.suppliers.find(x => x.supplierId === s.id);
+                      return `
+                        <div class="supplier-pill">
+                          <span>${item.name}</span>
+                          <input type="number" value="${sp ? sp.cost : 0}" style="width:82px; padding:2px 6px; font-size:0.76rem;"
+                            onchange="updateEquipmentSupplierCost('${item.id}', '${s.id}', this.value)" title="سعر التكلفة" />
+                        </div>
+                      `;
+                    }).join('')
+                  : `<div style="font-size:0.74rem; color:#94a3b8; margin-top:4px;">يمكن ربط هذا المورد بأي بضاعة من تبويب البضائع.</div>`
+                }
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function renderCatalogGrid() {
+      const filter = document.getElementById('catalogFilter').value;
+      const grid = document.getElementById('catalogGrid');
+      const filtered = filter === 'ALL' ? state.catalog : state.catalog.filter(c => c.category === filter);
+
+      grid.innerHTML = filtered.map(eq => {
+        const isSel = state.selectedItems.some(i => i.eqId === eq.id);
+        const suppliersHtml = (eq.suppliers || []).map(s => {
+          const badgeClass = s.term === 'cash' ? 'badge-cash' : (s.term === 'cheque' ? 'badge-cheque' : 'badge-credit');
+          const termText = s.term === 'cash' ? 'نقدي فقط' : (s.term === 'cheque' ? `شيكات ${s.days} يوم` : `آجل ${s.days} يوم`);
+          return `
+            <div class="supplier-pill">
+              <div>
+                <div style="font-weight:700;">${s.name}</div>
+                <span class="badge ${badgeClass}">${termText}</span>
+              </div>
+              <div style="display:flex; align-items:center; gap:4px;">
+                <input type="number" value="${s.cost}" style="width:76px; padding:2px 5px; font-size:0.75rem;"
+                  onchange="updateEquipmentSupplierCost('${eq.id}', '${s.supplierId}', this.value)" />
+                <span style="font-size:0.72rem; font-weight:700;">${CURRENCY_META[state.currency].symbol}</span>
+              </div>
+            </div>
+          `;
+        }).join('');
+
+        return `
+          <div class="catalog-card ${isSel ? 'selected' : ''}">
+            <div>
+              <span class="badge badge-cat">${eq.category}</span>
+              <div style="font-weight:800; font-size:0.85rem; color:var(--navy); margin-top:4px;">${eq.name}</div>
+              <div style="font-size:0.74rem; color:var(--text-muted); margin-top:3px;">الكفالة: ${eq.warranty}</div>
+              <div style="margin-top:6px;">
+                <strong style="font-size:0.74rem; color:var(--navy);">الموردون وتكلفة الشراء وشروط الدفع:</strong>
+                ${suppliersHtml}
+              </div>
+            </div>
+            <div style="display:flex; gap:6px; margin-top:6px;">
+              <button class="btn ${isSel ? 'btn-danger' : 'btn-primary'} btn-sm" style="flex:1;" onclick="toggleSelectEquipment('${eq.id}')">
+                ${isSel ? '✓ مضاف للعقد (إزالة)' : '+ إضافة للعقد'}
+              </button>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function switchModalTab(tab) {
+      document.getElementById('modeBtn-goods').classList.toggle('active', tab === 'goods');
+      document.getElementById('modeBtn-suppliers').classList.toggle('active', tab === 'suppliers');
+      document.getElementById('modalTab-goods').style.display = tab === 'goods' ? 'block' : 'none';
+      document.getElementById('modalTab-suppliers').style.display = tab === 'suppliers' ? 'block' : 'none';
+      if (tab === 'suppliers') renderSuppliersDirectory();
+      else renderCatalogGrid();
+    }
+
+    function openCatalogModal(initialTab = 'goods') {
+      populateModalSupplierSelects();
+      togglePowerInput();
+      switchModalTab(initialTab);
+      document.getElementById('catalogModal').classList.add('open');
+    }
+
+    function closeCatalogModal() {
+      document.getElementById('catalogModal').classList.remove('open');
+    }
+
+    // Logo & Watermark Builders
+    function handleLogoUpload(input) {
+      if (!input.files || !input.files[0]) return;
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        state.logoDataUrl = e.target.result;
+        try { localStorage.setItem('rawafid_logo_v1', state.logoDataUrl); } catch (err) {}
+        renderAll();
+      };
+      reader.readAsDataURL(input.files[0]);
+    }
+
+    function getDefaultLogoSvg(widthAttr, heightAttr) {
+      return `
+        <svg width="${widthAttr}" height="${heightAttr}" viewBox="0 0 240 140" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <linearGradient id="navyGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#06294e"/>
+              <stop offset="100%" stop-color="#124275"/>
+            </linearGradient>
+            <linearGradient id="orangeGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%" stop-color="#f37021"/>
+              <stop offset="100%" stop-color="#ff9838"/>
+            </linearGradient>
+          </defs>
+          <path d="M88 68 A32 32 0 0 1 116 24" fill="none" stroke="#64748b" stroke-width="8" stroke-dasharray="9 5"/>
+          <circle cx="134" cy="42" r="19" fill="url(#orangeGrad)"/>
+          <path d="M134 15 L137 22 M148 18 L146 25 M158 28 L152 32 M162 42 L155 42 M158 55 L152 51" stroke="#f37021" stroke-width="3" stroke-linecap="round"/>
+          <line x1="96" y1="62" x2="96" y2="20" stroke="#06294e" stroke-width="4" stroke-linecap="round"/>
+          <path d="M96 20 L77 11 M96 20 L114 9 M96 20 L96 39" stroke="#06294e" stroke-width="3.2" stroke-linecap="round"/>
+          <circle cx="96" cy="20" r="3" fill="#fff" stroke="#06294e" stroke-width="2"/>
+          <polygon points="74,74 114,56 122,67 80,82" fill="url(#navyGrad)"/>
+          <line x1="87" y1="68" x2="93" y2="78" stroke="#fff" stroke-width="1.2"/>
+          <line x1="101" y1="62" x2="107" y2="72" stroke="#fff" stroke-width="1.2"/>
+          <line x1="77" y1="78" x2="118" y2="61" stroke="#fff" stroke-width="1.2"/>
+          <path d="M94 84 L106 34 L138 34 C154 34 158 52 142 60 L158 84 L139 84 L126 62 L113 62 L108 84 Z" fill="url(#navyGrad)"/>
+          <path d="M56 88 Q120 68 184 88" fill="none" stroke="url(#orangeGrad)" stroke-width="5" stroke-linecap="round"/>
+          <text x="120" y="113" font-family="Cairo, Arial" font-size="21" font-weight="900" fill="#06294e" text-anchor="middle">الروافد لحلول الطاقة البديلة</text>
+          <text x="120" y="131" font-family="Arial" font-size="9.5" font-weight="800" fill="#f37021" text-anchor="middle" letter-spacing="1.4">RAWAFED ENERGY SOLUTIONS</text>
+        </svg>
+      `;
+    }
+
+    function renderBrandLogo() {
+      if (state.logoDataUrl) {
+        return `<img class="brand-logo-img" src="${state.logoDataUrl}" alt="شعار الروافد لحلول الطاقة البديلة" />`;
+      }
+      return getDefaultLogoSvg('170', '98');
+    }
+
+    function renderPageWatermark() {
+      if (state.logoDataUrl) {
+        return `<div class="page-watermark"><img src="${state.logoDataUrl}" alt="" /></div>`;
+      }
+      return `<div class="page-watermark">${getDefaultLogoSvg('480', '280')}</div>`;
+    }
+
+    function buildPageHeader(copyLabel) {
+      return `
+        <div class="doc-header">
+          <div class="header-ar">
+            <h2>الروافد لحلول الطاقة البديلة</h2>
+            <div class="sub">أنظمة الطاقة الشمسية وطاقة الرياح وتخزين الطاقة • وكلاء Deye & Jinko</div>
+            <div class="contacts">الخليل - فلسطين | إدارة: م. مالك حريبات (0594345464) • م. عز الدين بدارين (0599973304)</div>
+          </div>
+          <div class="header-logo">
+            ${renderBrandLogo()}
+            <div style="font-size:0.66rem; font-weight:800; color:var(--orange); margin-top:2px;">${copyLabel}</div>
+          </div>
+          <div class="header-en">
+            <h2>RAWAFED ENERGY SOLUTIONS</h2>
+            <div class="sub">Solar, Wind & Energy Storage Systems</div>
+            <div class="contacts">Hebron - Palestine | Authorized Agents for Deye & Jinko</div>
+          </div>
+        </div>
+      `;
+    }
+
+    function buildPageFooter(pageNum, totalPages, copyLabel) {
+      return `
+        <div class="doc-footer">
+          <div>الروافد لحلول الطاقة البديلة — الخليل | 0594345464 / 0599973304</div>
+          <div>${copyLabel}</div>
+          <div class="page-num-badge">صفحة ${pageNum}/${totalPages}</div>
+        </div>
+      `;
+    }
+
+    function buildPartiesTable(firstRole, secondRole) {
+      return `
+        <table class="contract-table">
+          <thead>
+            <tr>
+              <th style="width:18%;">البيان</th>
+              <th style="width:41%;">الطرف الأول (${firstRole})</th>
+              <th style="width:41%;">الطرف الثاني (${secondRole})</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="label-col">الاسم التجاري</td>
+              <td><strong>الروافد لحلول الطاقة البديلة</strong></td>
+              <td><strong>${state.clientName}</strong></td>
+            </tr>
+            <tr>
+              <td class="label-col">العنوان / الموقع</td>
+              <td>الخليل - فلسطين</td>
+              <td>${state.clientAddress}</td>
+            </tr>
+            <tr>
+              <td class="label-col">الهوية / التسجيل</td>
+              <td>وكلاء Deye & Jinko المعتمدون</td>
+              <td>${state.clientId}</td>
+            </tr>
+            <tr>
+              <td class="label-col">المفوض / الهاتف</td>
+              <td>م. مالك حريبات (0594345464) / م. عز الدين بدارين (0599973304)</td>
+              <td>${state.clientPhone}</td>
+            </tr>
+          </tbody>
+        </table>
+      `;
+    }
+
+    // Appendix 1 WITHOUT Images Column
+    function buildAppendixTable(m) {
+      const rows = state.selectedItems.map((item, index) => {
+        const eq = state.catalog.find(c => c.id === item.eqId);
+        if (!eq) return '';
+        return `
+          <tr>
+            <td style="text-align:center; font-weight:800;">${index + 1}</td>
+            <td style="text-align:center; font-weight:700; color:var(--navy);">${eq.category}</td>
+            <td><strong>${eq.name}</strong></td>
+            <td style="text-align:center; font-weight:900; font-size:0.88rem;">${item.qty}</td>
+            <td style="text-align:center;">${eq.warranty}</td>
+          </tr>
+        `;
+      }).join('');
+
+      const taxText = state.taxMode === 'inclusive'
+        ? 'شامل ضريبة القيمة المضافة'
+        : 'غير شامل ضريبة القيمة المضافة (يضاف 16% حسب الأصول)';
+
+      return `
+        <div class="system-summary-grid">
+          <div class="sum-box">
+            <div class="s-lbl">القدرة الإجمالية للعاكس</div>
+            <div class="s-val">${m.inverterKw.toFixed(1)} kW</div>
+          </div>
+          <div class="sum-box">
+            <div class="s-lbl">قدرة الألواح الشمسية</div>
+            <div class="s-val">${m.solarKwp.toFixed(2)} kWp</div>
+          </div>
+          <div class="sum-box">
+            <div class="s-lbl">قدرة طاقة الرياح</div>
+            <div class="s-val">${m.windKw.toFixed(1)} kW</div>
+          </div>
+          <div class="sum-box">
+            <div class="s-lbl">المجموع الإجمالي للعقد</div>
+            <div class="s-val" style="color:var(--orange);">${formatMoney(state.contractTotal)}</div>
+          </div>
+        </div>
+
+        <table class="contract-table">
+          <thead>
+            <tr>
+              <th style="width:6%;">#</th>
+              <th style="width:17%;">التصنيف</th>
+              <th>المعدات والمواصفات الفنية المعتمدة</th>
+              <th style="width:10%;">الكمية</th>
+              <th style="width:22%;">الكفالة والضمان</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rows}
+            <tr style="background:rgba(255, 245, 238, 0.94);">
+              <td colspan="3" style="text-align:left; font-weight:900; color:var(--navy); padding:8px 12px;">
+                المجموع الإجمالي النهائي للعقد (${taxText}) — لا تظهر أسعار إفرادية للبنود:
+              </td>
+              <td colspan="2" style="text-align:center; font-weight:900; font-size:1rem; color:var(--orange);">
+                ${formatMoney(state.contractTotal)}
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      `;
+    }
+
+    function buildSignatures(firstTitle, secondTitle) {
+      return `
+        <div class="signatures-grid">
+          <div class="sig-box">
+            <h4>الطرف الأول (${firstTitle}): الروافد لحلول الطاقة البديلة</h4>
+            <div class="sig-line"><strong>المفوض بالتوقيع:</strong> م. مالك حريبات / م. عز الدين بدارين</div>
+            <div class="sig-line"><strong>التوقيع والختم:</strong> ......................................................</div>
+            <div class="sig-line"><strong>التاريخ:</strong> ${state.contractDate}</div>
+          </div>
+          <div class="sig-box">
+            <h4>الطرف الثاني (${secondTitle}): ${state.clientName}</h4>
+            <div class="sig-line"><strong>الاسم الكامل:</strong> ${state.clientName}</div>
+            <div class="sig-line"><strong>التوقيع والختم:</strong> ......................................................</div>
+            <div class="sig-line"><strong>التاريخ:</strong> ${state.contractDate}</div>
+          </div>
+        </div>
+      `;
+    }
+
+    function generateCopyPages(copyIndex, totalCopies) {
+      const m = computeMetrics();
+      const copyLabel = totalCopies === 2
+        ? (copyIndex === 1 ? 'نسخة أصلية (1/2) — خاصة بالطرف الأول (الروافد)' : 'نسخة أصلية (2/2) — خاصة بالطرف الثاني (المشتري)')
+        : 'نسخة أصلية معتمدة';
+
+      const remaining = Math.max(0, (Number(state.contractTotal) || 0) - (Number(state.downPayment) || 0));
+      const eachInstallment = state.installmentsCount > 0 ? remaining / state.installmentsCount : 0;
+      const currencyFull = CURRENCY_META[state.currency].name;
+
+      let pagesHtml = [];
+
+      if (state.contractType === 'supply') {
+        const totalPages = 4;
+
+        pagesHtml.push(`
+          <div class="a4-page">
+            ${renderPageWatermark()}
+            <div class="page-body">
+              ${buildPageHeader(copyLabel)}
+              <div class="doc-title-bar">
+                <h3>عقد شراء وتوريد معدات طاقة شمسية وطاقة رياح</h3>
+                <div class="doc-meta-pills">
+                  <span class="meta-pill">رقم: ${state.contractNumber}</span>
+                  <span class="meta-pill">التاريخ: ${state.contractDate}</span>
+                </div>
+              </div>
+              <p class="clause-text" style="margin-bottom:8px;">
+                إنه في يوم <strong>${state.contractDate}</strong> في <strong>${state.signingLocation}</strong>، تم الاتفاق والتراضي بين كل من:
+              </p>
+              ${buildPartiesTable('البائع', 'المشتري')}
+              <p class="clause-text" style="margin-bottom:8px;">
+                ويقر كل طرف بأهليته القانونية الكاملة للتعاقد والتصرف، واتفقا على إبرام هذا العقد وفق المواد التالية:
+              </p>
+
+              <div class="clause-block">
+                <div class="clause-title">المادة الأولى: التمهيد وملاحق العقد</div>
+                <p class="clause-text">
+                  تعتبر المقدمة أعلاه وملحق المواصفات الفنية رقم (1) الموقع من الطرفين جزءاً لا يتجزأ من هذا العقد ويقرأ ويفسر معه كوحدة قانونية واحدة.
+                </p>
+              </div>
+
+              <div class="clause-block">
+                <div class="clause-title">المادة الثانية: موضوع العقد والتسليم</div>
+                <p class="clause-text">
+                  اتفق البائع على بيع وتوريد معدات الطاقة الشمسية وطاقة الرياح وتخزين الطاقة المبينة في <strong>ملحق رقم (1)</strong> بقدرة عاكس إجمالية <strong>${m.inverterKw.toFixed(1)} kW</strong> وقدرة ألواح <strong>${m.solarKwp.toFixed(2)} kWp</strong> وقدرة طاقة رياح <strong>${m.windKw.toFixed(1)} kW</strong>، وقبل المشتري شراءها واستلامها بموجب محضر استلام رسمي يثبت المطابقة الظاهرية وسلامة المعدات عند التسليم.
+                </p>
+              </div>
+
+              <div class="clause-block">
+                <div class="clause-title">المادة الثالثة: ثمن الشراء وآلية السداد</div>
+                <table class="contract-table" style="margin-top:5px;">
+                  <thead>
+                    <tr>
+                      <th>إجمالي ثمن الشراء</th>
+                      <th>العملة المعتمدة</th>
+                      <th>الدفعة الأولى</th>
+                      <th>عدد الأقساط</th>
+                      <th>قيمة كل قسط</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr style="text-align:center; font-weight:800;">
+                      <td style="color:var(--orange); font-size:0.92rem;">${formatMoney(state.contractTotal)}</td>
+                      <td>${currencyFull}</td>
+                      <td>${formatMoney(state.downPayment)}</td>
+                      <td>${state.installmentsCount}</td>
+                      <td>${state.installmentsCount > 0 ? formatMoney(eachInstallment) : 'مسدد بالكامل'}</td>
+                    </tr>
+                  </tbody>
+                </table>
+                <p class="clause-text">
+                  <strong>تفاصيل السداد:</strong> ${state.paymentNotes}. وتعد الشيكات أو أوراق الدفع وسيلة وفاء ولا يعد الجزء المقابل لها مسدداً إلا بعد تحصيلها الفعلي في حساب البائع.
+                </p>
+              </div>
+            </div>
+            ${buildPageFooter(1, totalPages, copyLabel)}
+          </div>
+        `);
+
+        pagesHtml.push(`
+          <div class="a4-page">
+            ${renderPageWatermark()}
+            <div class="page-body">
+              ${buildPageHeader(copyLabel)}
+              <div class="clause-block">
+                <div class="clause-title">المادة الرابعة: احتفاظ البائع بالملكية وانتقالها (القرار بقانون رقم 11 لسنة 2016م)</div>
+                <p class="clause-text">
+                  يقر المشتري ويوافق صراحةً على أن البائع (الروافد لحلول الطاقة البديلة) يحتفظ بالملكية القانونية الكاملة لكافة المعدات موضوع هذا العقد لحين سداد كامل ثمن الشراء المبين في المادة الثالثة وتحصيل جميع الشيكات والأقساط فعلياً. ولا يعتبر تسليم المعدات أو تركيبها أو حيازتها انتقالاً لملكيتها قبل السداد التام، وللبائع حق تسجيل إشعار ضمان في سجل حقوق الضمان في الأموال المنقولة وفق القرار بقانون رقم (11) لسنة 2016م.
+                </p>
+              </div>
+
+              <div class="clause-block">
+                <div class="clause-title">المادة الخامسة: حظر التصرف بالمعدات ونقلها قبل انتقال الملكية</div>
+                <p class="clause-text">
+                  يحظر على المشتري قبل سداد كامل الثمن وانتقال الملكية إليه بيع المعدات أو رهنها أو تأجيرها أو ترتيب أي حق للغير عليها أو نقلها من موقع التركيب المحدد في صدر العقد دون موافقة خطية مسبقة من البائع، ويتحمل المشتري مخاطر الهلاك أو الفقد أو التلف منذ لحظة استلامها في الموقع.
+                </p>
+              </div>
+
+              <div class="clause-block">
+                <div class="clause-title">المادة السادسة: الكفالات والضمانات الفنية</div>
+                <ul class="clause-list">
+                  <li>تخضع جميع المعدات الموردة للكفالات المصنعية الموضحة قرين كل بند في ملحق رقم (1) ووفق شروط الشركات المصنعة (Deye / Jinko وغيرها).</li>
+                  <li>يسقط الضمان فوراً في حال العبث بالبرمجة أو فتح الأجهزة من غير الطاقم الفني المعتمد لدى الروافد أو التعرض لصواعق أو كوارث طبيعية أو أخطاء كهربائية ناتجة عن شبكة المبنى.</li>
+                </ul>
+              </div>
+
+              <div class="clause-block">
+                <div class="clause-title">المادة السابعة: حالات الإخلال وحقوق البائع</div>
+                <p class="clause-text">
+                  يعتبر تأخر المشتري عن سداد أي قسط أو ارتجاع أي شيك لأكثر من (15) يوماً أو مخالفة المادة الخامسة إخلالاً جوهرياً يخول البائع اعتبار كافة الأقساط المتبقية مستحقة الأداء فوراً، أو فسخ العقد واسترداد المعدات طوعاً أو عبر قاضي التنفيذ وفق المواد (36) إلى (44) من القرار بقانون رقم (11) لسنة 2016م مع حفظ حقه في التعويض.
+                </p>
+              </div>
+            </div>
+            ${buildPageFooter(2, totalPages, copyLabel)}
+          </div>
+        `);
+
+        pagesHtml.push(`
+          <div class="a4-page">
+            ${renderPageWatermark()}
+            <div class="page-body">
+              ${buildPageHeader(copyLabel)}
+              <div class="clause-block">
+                <div class="clause-title">المادة الثامنة: القانون الواجب التطبيق والاختصاص القضائي والأحكام العامة</div>
+                <ul class="clause-list">
+                  <li>يخضع هذا العقد ويفسر وفق القوانين والتشريعات النافذة في دولة فلسطين، وتختص محاكم مدينة الخليل النظامية بالنظر في أي نزاع ينشأ عنه.</li>
+                  <li>لا يعتد بأي تعديل أو إضافة على هذا العقد ما لم يكن مكتوباً وموقعاً من كلا الطرفين.</li>
+                  <li>حرر هذا العقد من نسختين أصليتين باللغة العربية، بيد كل طرف نسخة للعمل بموجبها بعد التوقيع.</li>
+                </ul>
+              </div>
+
+              ${buildSignatures('البائع', 'المشتري')}
+            </div>
+            ${buildPageFooter(3, totalPages, copyLabel)}
+          </div>
+        `);
+
+        pagesHtml.push(`
+          <div class="a4-page">
+            ${renderPageWatermark()}
+            <div class="page-body">
+              ${buildPageHeader(copyLabel)}
+              <div class="doc-title-bar">
+                <h3>ملحق رقم (1) — جدول المعدات والمواصفات الفنية المعتمدة</h3>
+                <div class="doc-meta-pills">
+                  <span class="meta-pill">تابع للعقد: ${state.contractNumber}</span>
+                </div>
+              </div>
+              ${buildAppendixTable(m)}
+              ${buildSignatures('البائع', 'المشتري')}
+            </div>
+            ${buildPageFooter(4, totalPages, copyLabel)}
+          </div>
+        `);
+      } else if (state.contractType === 'turnkey') {
+        const totalPages = 4;
+
+        pagesHtml.push(`
+          <div class="a4-page">
+            ${renderPageWatermark()}
+            <div class="page-body">
+              ${buildPageHeader(copyLabel)}
+              <div class="doc-title-bar">
+                <h3>عقد توريد وتركيب وتشغيل نظام طاقة شمسية وطاقة رياح</h3>
+                <div class="doc-meta-pills">
+                  <span class="meta-pill">رقم: ${state.contractNumber}</span>
+                  <span class="meta-pill">التاريخ: ${state.contractDate}</span>
+                </div>
+              </div>
+              ${buildPartiesTable('الطرف الأول / المقاول', 'الطرف الثاني / صاحب العمل')}
+
+              <div class="clause-block">
+                <div class="clause-title">المادة (1): التمهيد</div>
+                <p class="clause-text">تعتبر المقدمة أعلاه وملحق رقم (1) والمخططات الفنية جزءاً لا يتجزأ من هذا العقد.</p>
+              </div>
+              <div class="clause-block">
+                <div class="clause-title">المادة (2): نطاق الأعمال والقدرة الفنية</div>
+                <p class="clause-text">
+                  يلتزم الطرف الأول بتوريد وتركيب وفحص وتشغيل نظام طاقة متجددة متكامل بقدرة عاكس <strong>${m.inverterKw.toFixed(1)} kW</strong> وقدرة ألواح شمسية <strong>${m.solarKwp.toFixed(2)} kWp</strong> وقدرة توربينات رياح <strong>${m.windKw.toFixed(1)} kW</strong> في موقع الطرف الثاني المبين أعلاه.
+                </p>
+              </div>
+              <div class="clause-block">
+                <div class="clause-title">المادة (3): القيمة الإجمالية وجدول الدفعات</div>
+                <p class="clause-text">
+                  القيمة الإجمالية للعقد هي <strong>${formatMoney(state.contractTotal)}</strong> (${currencyFull})، تدفع كالتالي: دفعة أولى <strong>${formatMoney(state.downPayment)}</strong> عند التوقيع، والرصيد المتبقي <strong>${formatMoney(remaining)}</strong> على <strong>${state.installmentsCount}</strong> أقساط (${state.paymentNotes}).
+                </p>
+              </div>
+              <div class="clause-block">
+                <div class="clause-title">المادة (4): احتفاظ الطرف الأول بالملكية</div>
+                <p class="clause-text">
+                  يحتفظ الطرف الأول بملكية كافة المعدات والأجهزة الموردة والمركبة لحين تحصيل كامل قيمة العقد وجميع الشيكات فعلياً وفق القرار بقانون رقم (11) لسنة 2016م.
+                </p>
+              </div>
+            </div>
+            ${buildPageFooter(1, totalPages, copyLabel)}
+          </div>
+        `);
+
+        pagesHtml.push(`
+          <div class="a4-page">
+            ${renderPageWatermark()}
+            <div class="page-body">
+              ${buildPageHeader(copyLabel)}
+              <div class="clause-block">
+                <div class="clause-title">المادة (5): التزامات الطرف الأول (الروافد)</div>
+                <p class="clause-text">يلتزم الطرف الأول بتنفيذ الأعمال وفق أعلى المعايير الهندسية، وتثبيت الهياكل وأبراج الرياح بمقاومة عالية للرياح، وبرمجة العاكس ونظام المراقبة الذكي عبر Wi-Fi، وتسليم النظام جاهزاً للعمل.</p>
+              </div>
+              <div class="clause-block">
+                <div class="clause-title">المادة (6): التزامات الطرف الثاني (العميل)</div>
+                <p class="clause-text">يلتزم الطرف الثاني بتجهيز الموقع وتوفير نقطة تأريض (Earthing) مطابقة للمواصفات وتسهيل دخول الطواقم الفنية وسداد الدفعات في مواعيدها.</p>
+              </div>
+              <div class="clause-block">
+                <div class="clause-title">المادة (7): المتابعة الفنية المجانية لمدة 3 شهور</div>
+                <p class="clause-text">تتعهد الروافد بالمتابعة والمراقبة الحثيثة للنظام عن بعد وميدانياً لمدة ثلاثة (3) شهور كاملة من تاريخ التشغيل الفعلي لضمان أقصى كفاءة إنتاجية.</p>
+              </div>
+              <div class="clause-block">
+                <div class="clause-title">المادة (8): الكفالات وحدود الإنتاجية</div>
+                <p class="clause-text">تسري الكفالات وفق ملحق رقم (1). وتحسب الإنتاجية المتوقعة وفق الظروف المعيارية (STC) وسرعات الرياح التصميمية دون مسؤولية عن تغيرات الطقس أو استهلاك المبنى.</p>
+              </div>
+              <div class="clause-block">
+                <div class="clause-title">المادة (9): سلامة الشبكة الداخلية للمبنى</div>
+                <p class="clause-text">تخلي الروافد مسؤوليتها عن أي أعطال كهربائية سابقة في شبكة المبنى الداخلية أو أحمال غير متوازنة تتجاوز قدرة النظام التصميمية.</p>
+              </div>
+            </div>
+            ${buildPageFooter(2, totalPages, copyLabel)}
+          </div>
+        `);
+
+        pagesHtml.push(`
+          <div class="a4-page">
+            ${renderPageWatermark()}
+            <div class="page-body">
+              ${buildPageHeader(copyLabel)}
+              <div class="clause-block">
+                <div class="clause-title">المادة (10): حظر العبث أو التعديل من أطراف خارجية</div>
+                <p class="clause-text">يلتزم الطرف الثاني بعدم السماح لأي جهة غير معتمدة من الروافد بتعديل إعدادات العاكس أو إضافة ألواح أو بطاريات أو توربينات تحت طائلة سقوط الكفالة.</p>
+              </div>
+              <div class="clause-block">
+                <div class="clause-title">المادة (11): الإخلال والتأخر في السداد</div>
+                <p class="clause-text">في حال تأخر سداد أي دفعة أو شيك مستحق، يحق للطرف الأول إيقاف الصيانة والضمان واسترداد المعدات المملوكة له قانوناً والمطالبة بكامل الرصيد والتعويض.</p>
+              </div>
+              <div class="clause-block">
+                <div class="clause-title">المادة (12): الاختصاص القضائي ونسخ العقد</div>
+                <p class="clause-text">يخضع هذا العقد للقوانين الفلسطينية وتختص محاكم الخليل بأي نزاع، وحرر من نسختين أصليتين بيد كل طرف نسخة للعمل بموجبها.</p>
+              </div>
+
+              ${buildSignatures('الطرف الأول', 'الطرف الثاني')}
+            </div>
+            ${buildPageFooter(3, totalPages, copyLabel)}
+          </div>
+        `);
+
+        pagesHtml.push(`
+          <div class="a4-page">
+            ${renderPageWatermark()}
+            <div class="page-body">
+              ${buildPageHeader(copyLabel)}
+              <div class="doc-title-bar">
+                <h3>ملحق رقم (1) — مكونات النظام والمواصفات الفنية المعتمدة</h3>
+                <div class="doc-meta-pills">
+                  <span class="meta-pill">تابع للعقد: ${state.contractNumber}</span>
+                </div>
+              </div>
+              ${buildAppendixTable(m)}
+              ${buildSignatures('الطرف الأول', 'الطرف الثاني')}
+            </div>
+            ${buildPageFooter(4, totalPages, copyLabel)}
+          </div>
+        `);
+      } else {
+        const totalPages = 3;
+
+        pagesHtml.push(`
+          <div class="a4-page">
+            ${renderPageWatermark()}
+            <div class="page-body">
+              ${buildPageHeader(copyLabel)}
+              <div class="doc-title-bar">
+                <h3>عقد صيانة دورية ووقائية لأنظمة الطاقة الشمسية وطاقة الرياح</h3>
+                <div class="doc-meta-pills">
+                  <span class="meta-pill">رقم: ${state.contractNumber}</span>
+                  <span class="meta-pill">التاريخ: ${state.contractDate}</span>
+                </div>
+              </div>
+              ${buildPartiesTable('مقدم خدمة الصيانة', 'العميل / المستفيد')}
+
+              <div class="clause-block">
+                <div class="clause-title">المادة الأولى: التمهيد ونطاق الصيانة</div>
+                <p class="clause-text">
+                  تلتزم <strong>الروافد لحلول الطاقة البديلة</strong> بتقديم خدمات الصيانة الدورية والوقائية والفحص الفني للأنظمة والمعدات المحددة في <strong>ملحق رقم (1)</strong> والموجودة في موقع العميل.
+                </p>
+              </div>
+
+              <div class="clause-block">
+                <div class="clause-title">المادة الثانية: برنامج الزيارات التفقدية (Check List) والدعم الفني</div>
+                <ul class="clause-list">
+                  <li>يتضمن هذا العقد عدد <strong>(${state.visitsPerYear})</strong> زيارات تفقدية سنوية مجدولة، بالإضافة إلى الزيارات الطارئة عند الطلب والدعم الفني الهاتفي وعن بعد.</li>
+                  <li>إعداد تقرير فني رسمي في كل زيارة وفق القائمة التفقدية (Check List) لفحص الألواح، توربينات الرياح، العواكس، البطاريات، والقواطع.</li>
+                  <li>تحديث برمجيات العاكس ومنظمات الشحن حسب آخر إصدار رسمي (Software / Firmware Upgrade).</li>
+                  <li>تدريب الفنيين أو المشغلين العاملين لدى العميل على الاستخدام الآمن والمراقبة اليومية.</li>
+                </ul>
+              </div>
+
+              <div class="clause-block">
+                <div class="clause-title">المادة الثالثة: قيمة عقد الصيانة وآلية الدفع</div>
+                <p class="clause-text">
+                  قيمة عقد الصيانة السنوية هي <strong>${formatMoney(state.contractTotal)}</strong> (${currencyFull})، ويسدد المبلغ عند توقيع العقد. لا تشمل قيمة العقد أثمان قطع الغيار المستبدلة خارج الضمان المصنعي.
+                </p>
+              </div>
+            </div>
+            ${buildPageFooter(1, totalPages, copyLabel)}
+          </div>
+        `);
+
+        pagesHtml.push(`
+          <div class="a4-page">
+            ${renderPageWatermark()}
+            <div class="page-body">
+              ${buildPageHeader(copyLabel)}
+              <div class="clause-block">
+                <div class="clause-title">المادة الرابعة: مدة سريان العقد وتجديده</div>
+                <p class="clause-text">
+                  يبدأ سريان هذا العقد اعتباراً من تاريخ <strong>${state.maintStart}</strong> وينتهي بتاريخ <strong>${state.maintEnd}</strong>، وتبدأ فترة إشعار التجديد السنوي بتاريخ <strong>${state.maintRenew}</strong>.
+                </p>
+              </div>
+
+              <div class="clause-block">
+                <div class="clause-title">المادة الخامسة: شمولية التنقلات</div>
+                <p class="clause-text">
+                  يشمل هذا العقد كافة مصاريف تنقلات الطواقم الهندسية والفنية التابعة للروافد إلى موقع العميل لأغراض الصيانة الدورية أو الطارئة.
+                </p>
+              </div>
+
+              <div class="clause-block">
+                <div class="clause-title">المادة السادسة: قطع الغيار الأصلية وحظر التحويل</div>
+                <p class="clause-text">
+                  لا يجوز تحويل هذا العقد إلى طرف ثالث دون موافقة خطية مسبقة، وفي حال استخدام قطع غيار أو بطاريات غير أصلية أو تدخل فنيين من خارج الروافد يعتبر العقد لاغياً فوراً.
+                </p>
+              </div>
+
+              <div class="clause-block">
+                <div class="clause-title">المادة السابعة: حدود المسؤولية</div>
+                <p class="clause-text">
+                  لا تتحمل الروافد أي مسؤولية عن الأعطال الناتجة عن الكوارث الطبيعية أو الصواعق أو الحريق أو سوء الاستخدام أو العبث بالأجهزة.
+                </p>
+              </div>
+
+              <div class="clause-block">
+                <div class="clause-title">المادة الثامنة: القانون والاختصاص</div>
+                <p class="clause-text">
+                  يخضع هذا العقد للقوانين النافذة في دولة فلسطين وتختص محاكم الخليل بالنظر في أي نزاع، وحرر من نسختين أصليتين بيد كل طرف نسخة.
+                </p>
+              </div>
+
+              ${buildSignatures('الطرف الأول (الروافد)', 'الطرف الثاني (العميل)')}
+            </div>
+            ${buildPageFooter(2, totalPages, copyLabel)}
+          </div>
+        `);
+
+        pagesHtml.push(`
+          <div class="a4-page">
+            ${renderPageWatermark()}
+            <div class="page-body">
+              ${buildPageHeader(copyLabel)}
+              <div class="doc-title-bar">
+                <h3>ملحق رقم (1) — المعدات المشمولة بعقد الصيانة</h3>
+                <div class="doc-meta-pills">
+                  <span class="meta-pill">تابع لعقد الصيانة: ${state.contractNumber}</span>
+                </div>
+              </div>
+              ${buildAppendixTable(m)}
+              ${buildSignatures('الطرف الأول (الروافد)', 'الطرف الثاني (العميل)')}
+            </div>
+            ${buildPageFooter(3, totalPages, copyLabel)}
+          </div>
+        `);
+      }
+
+      return pagesHtml.join('');
+    }
+
+    function renderAll() {
+      renderSidebar();
+      const container = document.getElementById('previewContainer');
+      let html = '';
+      for (let c = 1; c <= state.copies; c++) {
+        if (state.copies === 2) {
+          html += `<div class="copy-banner">${c === 1 ? '📄 النسخة الأولى (1/2) — خاصة بالروافد لحلول الطاقة البديلة' : '📄 النسخة الثانية (2/2) — خاصة بالعميل / المشتري'}</div>`;
+        }
+        html += generateCopyPages(c, state.copies);
+      }
+      container.innerHTML = html;
+    }
+
+    // Initial Render
+    renderAll();
+  </script>
+</body>
+</html>

@@ -1,0 +1,871 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ------------------------------------------------------------------
+    // 1. Auth, Email Verification & RBAC Helpers
+    // ------------------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn()
+        && request.auth.token.email is string
+        && request.auth.token.email.size() > 3
+        && request.auth.token.email_verified == true;
+    }
+
+    function authEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    function isPrimarySuperAdminEmail() {
+      return isEmailVerified() && authEmail() == 'eng.izzbadarin@gmail.com';
+    }
+
+    function isBootstrapAdminEmail() {
+      return isEmailVerified() && (
+        authEmail() == 'hraibat.malek@gmail.com'
+        || authEmail() == 'emoalb96@gmail.com'
+      );
+    }
+
+    function hasDirEntry() {
+      return isEmailVerified()
+        && exists(/databases/$(database)/documents/user_directory/$(authEmail()));
+    }
+
+    function dirEntry() {
+      return get(/databases/$(database)/documents/user_directory/$(authEmail())).data;
+    }
+
+    function isActiveDirUser() {
+      return hasDirEntry() && dirEntry().status == 'active';
+    }
+
+    function effectiveRole() {
+      return isPrimarySuperAdminEmail()
+        ? 'super_admin'
+        : (isActiveDirUser()
+            ? dirEntry().role
+            : (!hasDirEntry() && isBootstrapAdminEmail() ? 'admin' : 'user'));
+    }
+
+    function isSuperAdmin() {
+      return effectiveRole() == 'super_admin';
+    }
+
+    function isAdmin() {
+      return effectiveRole() == 'admin';
+    }
+
+    function isAdminOrSuperAdmin() {
+      return effectiveRole() in ['super_admin', 'admin'];
+    }
+
+    function isEditorOrAbove() {
+      return effectiveRole() in ['super_admin', 'admin', 'editor'];
+    }
+
+    function isViewerOrAbove() {
+      return effectiveRole() in ['super_admin', 'admin', 'editor', 'viewer'];
+    }
+
+    // ------------------------------------------------------------------
+    // 2. Common Schema & Data Invariant Helpers
+    // ------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 120 && id.matches('^[a-zA-Z0-9._\\-]+$');
+    }
+
+    function isValidEmailId(id) {
+      return id is string
+        && id.size() >= 5
+        && id.size() <= 160
+        && id.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$');
+    }
+
+    function isNonEmptyStr(val, maxLen) {
+      return val is string && val.size() >= 1 && val.size() <= maxLen;
+    }
+
+    function isOptStr(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isFiniteNum(val, minVal, maxVal) {
+      return (val is int || val is float) && val >= minVal && val <= maxVal;
+    }
+
+    function hasErpEnvelopeCreate(d, docId) {
+      return d.id == docId
+        && isValidId(d.id)
+        && d.workspaceId == 'rawafid-main'
+        && d.createdAt == request.time
+        && d.updatedAt == request.time;
+    }
+
+    function hasErpEnvelopeUpdate(d, docId) {
+      return d.id == docId
+        && isValidId(d.id)
+        && d.workspaceId == 'rawafid-main'
+        && d.createdAt == existing().createdAt
+        && d.updatedAt == request.time;
+    }
+
+    // ------------------------------------------------------------------
+    // 3. Entity Validators
+    // ------------------------------------------------------------------
+    function isValidUserDirDoc(d, emailId) {
+      return isValidEmailId(emailId)
+        && d.keys().hasAll(['email', 'fullName', 'role', 'status', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['email', 'fullName', 'role', 'status', 'createdBy', 'createdAt', 'updatedAt'])
+        && d.email == emailId
+        && isNonEmptyStr(d.fullName, 140)
+        && d.role in ['super_admin', 'admin', 'editor', 'viewer']
+        && d.status in ['active', 'disabled']
+        && (!('createdBy' in d) || isOptStr(d.createdBy, 160));
+    }
+
+    function isValidUserSessionDoc(d, uid) {
+      return d.keys().hasAll(['uid', 'email', 'displayName', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'createdAt', 'updatedAt'])
+        && d.uid == uid
+        && isNonEmptyStr(d.email, 160)
+        && isNonEmptyStr(d.displayName, 140)
+        && (!('photoURL' in d) || isOptStr(d.photoURL, 500));
+    }
+
+    function isValidWorkspaceSettings(d) {
+      return d.keys().hasAll(['workspaceId', 'companyNameAr', 'officialCurrency', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly([
+          'workspaceId', 'companyNameAr', 'companyNameEn', 'taglineAr', 'taglineEn',
+          'locationAr', 'locationEn', 'agentsAr', 'agentsEn', 'managers', 'logoDataUrl',
+          'officialCurrency', 'ilsPerUsd', 'ilsPerJod', 'vatRate', 'displayDensity',
+          'allowUncappedInputs', 'showPriceWarnings', 'showEngineeringWarnings',
+          'convertDisplayByRate', 'theme', 'suppliersDirectory', 'customWaTemplates',
+          'expiryAlertWindowDays', 'waScheduleConfig', 'waReminderLogs',
+          'readAlertIds', 'dismissedAlertIds', 'publicSiteConfig', 'updatedBy',
+          'createdAt', 'updatedAt'
+        ])
+        && d.workspaceId == 'rawafid-main'
+        && isNonEmptyStr(d.companyNameAr, 180)
+        && d.officialCurrency in ['ILS', 'USD', 'JOD']
+        && (!('ilsPerUsd' in d) || isFiniteNum(d.ilsPerUsd, 0.01, 1000))
+        && (!('ilsPerJod' in d) || isFiniteNum(d.ilsPerJod, 0.01, 1000))
+        && (!('vatRate' in d) || isFiniteNum(d.vatRate, 0, 100))
+        && (!('managers' in d) || (d.managers is list && d.managers.size() <= 20));
+    }
+
+    function isValidPublicShowcase(d) {
+      return d.keys().hasAll(['workspaceId', 'company', 'products', 'publishedAt', 'updatedAt'])
+        && d.keys().hasOnly([
+          'workspaceId', 'company', 'siteConfig', 'energySettings', 'products', 'solarSystems',
+          'projects', 'publishedAt', 'updatedAt'
+        ])
+        && isNonEmptyStr(d.workspaceId, 80)
+        && d.company is map
+        && d.products is list
+        && d.products.size() <= 200
+        && (!('energySettings' in d) || d.energySettings is map)
+        && (!('solarSystems' in d) || (d.solarSystems is list && d.solarSystems.size() <= 60))
+        && (!('projects' in d) || (d.projects is list && d.projects.size() <= 30))
+        && isNonEmptyStr(d.publishedAt, 64);
+    }
+
+    function isValidPublicInquiryCreate(d, inquiryId) {
+      return isValidId(inquiryId)
+        && d.keys().hasAll(['id', 'name', 'phone', 'status', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly([
+          'id', 'name', 'phone', 'company', 'city', 'notes', 'itemsSummary',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && d.id == inquiryId
+        && isNonEmptyStr(d.name, 120) && d.name.size() >= 2
+        && isNonEmptyStr(d.phone, 32) && d.phone.size() >= 7
+        && (!('company' in d) || isOptStr(d.company, 140))
+        && (!('city' in d) || isOptStr(d.city, 100))
+        && (!('notes' in d) || isOptStr(d.notes, 900))
+        && (!('itemsSummary' in d) || (d.itemsSummary is list && d.itemsSummary.size() <= 30))
+        && d.status == 'new'
+        && d.createdAt == request.time
+        && d.updatedAt == request.time;
+    }
+
+    function isValidPublicInquiryUpdate(d, inquiryId) {
+      return d.id == inquiryId
+        && d.keys().hasOnly([
+          'id', 'name', 'phone', 'company', 'city', 'notes', 'itemsSummary',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && d.status in ['new', 'contacted', 'quoted', 'closed']
+        && d.createdAt == existing().createdAt
+        && d.updatedAt == request.time;
+    }
+
+    function isValidProject(d) {
+      return d.keys().hasAll(['id', 'workspaceId', 'projectName', 'status', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly([
+          'id', 'workspaceId', 'clientId', 'clientName', 'clientPhone', 'clientAddress',
+          'gpsLocation', 'projectName', 'status', 'totalContractValue', 'startDate',
+          'endDate', 'assignedEngineer', 'materials', 'milestones', 'sitePhotos',
+          'notes', 'contractId', 'stockDeducted', 'cogsJournalId', 'updatedBy',
+          'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyStr(d.projectName, 220)
+        && d.status in ['survey', 'quotation', 'active', 'installed', 'warranty', 'canceled']
+        && (!('totalContractValue' in d) || isFiniteNum(d.totalContractValue, 0, 100000000));
+    }
+
+    function isValidProduct(d) {
+      return d.keys().hasAll(['id', 'workspaceId', 'name', 'category', 'stockQty', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly([
+          'id', 'workspaceId', 'name', 'category', 'brand', 'model', 'connectionType',
+          'stockAvailability', 'costPrice', 'sellingPrice', 'stockQty', 'minLimit', 'unit',
+          'serialNumbers', 'supplierId', 'supplierName', 'supplierPrice', 'profitPercentage',
+          'warranty', 'active', 'imageUrl', 'thumbnailUrl', 'galleryImages', 'specs', 'sku',
+          'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyStr(d.name, 220)
+        && d.category in ['panels', 'inverters', 'batteries', 'wind', 'breakers', 'cables', 'mounting', 'accessories']
+        && isFiniteNum(d.stockQty, 0, 10000000)
+        && (!('profitPercentage' in d) || isFiniteNum(d.profitPercentage, -100, 1000))
+        && (!('active' in d) || d.active is bool)
+        && (!('warranty' in d) || isOptStr(d.warranty, 200))
+        && (!('supplierId' in d) || isOptStr(d.supplierId, 120));
+    }
+
+    function isValidClient(d) {
+      return d.keys().hasAll(['id', 'workspaceId', 'name', 'clientType', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly([
+          'id', 'workspaceId', 'name', 'phone', 'email', 'address', 'balance',
+          'clientType', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyStr(d.name, 180)
+        && d.clientType in ['residential', 'commercial', 'industrial']
+        && (!('balance' in d) || isFiniteNum(d.balance, -100000000, 100000000));
+    }
+
+    function isValidSupplier(d) {
+      return d.keys().hasAll(['id', 'workspaceId', 'name', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly([
+          'id', 'workspaceId', 'name', 'companyName', 'contactPerson', 'phone', 'email',
+          'address', 'notes', 'status', 'balance', 'country', 'paymentTerm', 'paymentDays',
+          'transactions', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyStr(d.name, 180)
+        && (!('status' in d) || d.status in ['active', 'archived'])
+        && (!('address' in d) || isOptStr(d.address, 240))
+        && (!('notes' in d) || isOptStr(d.notes, 800))
+        && (!('balance' in d) || isFiniteNum(d.balance, -100000000, 100000000));
+    }
+
+    function isValidAuditLog(d, docId) {
+      return isValidId(docId)
+        && d.keys().hasAll([
+          'id', 'workspaceId', 'entityType', 'entityId', 'entityName',
+          'operationType', 'performedBy', 'timestampIso', 'createdAt', 'updatedAt'
+        ])
+        && d.keys().hasOnly([
+          'id', 'workspaceId', 'entityType', 'entityId', 'entityName', 'operationType',
+          'fieldChanged', 'oldValue', 'newValue', 'oldPurchasePrice', 'newPurchasePrice',
+          'oldSalePrice', 'newSalePrice', 'oldProfitPercentage', 'newProfitPercentage',
+          'quantityDelta', 'supplierName', 'reason', 'performedBy', 'performedByName',
+          'performedByRole', 'timestampIso', 'status', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && d.entityType in ['product', 'price', 'inventory', 'supplier', 'user', 'security']
+        && d.operationType in [
+          'create', 'update', 'delete', 'archive', 'price_change', 'stock_added',
+          'stock_deducted', 'stock_reserved', 'reservation_released', 'stock_reset',
+          'excel_import', 'role_change', 'permission_denied', 'validation_failed'
+        ]
+        && isNonEmptyStr(d.entityId, 160)
+        && isNonEmptyStr(d.entityName, 260)
+        && isNonEmptyStr(d.performedBy, 160)
+        && isNonEmptyStr(d.timestampIso, 64)
+        && (!('status' in d) || d.status in ['success', 'failed']);
+    }
+
+    function isValidInvoice(d) {
+      return d.keys().hasAll(['id', 'workspaceId', 'invoiceNumber', 'totalAmount', 'status', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly([
+          'id', 'workspaceId', 'invoiceNumber', 'projectId', 'clientId', 'clientName',
+          'issueDate', 'dueDate', 'subTotal', 'taxAmount', 'totalAmount', 'status',
+          'contractId', 'paidJournalId', 'notes', 'cancelReason', 'canceledAt', 'editedAt',
+          'items', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyStr(d.invoiceNumber, 80)
+        && isFiniteNum(d.totalAmount, 0, 100000000)
+        && d.status in ['unpaid', 'partial', 'paid', 'canceled'];
+    }
+
+    function isValidDailySale(d) {
+      return d.keys().hasAll(['id', 'workspaceId', 'amount', 'status', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly([
+          'id', 'workspaceId', 'date', 'invoiceNumber', 'clientId', 'clientName',
+          'projectName', 'amount', 'tax', 'paymentMethod', 'status', 'salesRep',
+          'collectedTo', 'notes', 'cancelReason', 'canceledAt', 'editedAt',
+          'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && isFiniteNum(d.amount, 0, 100000000)
+        && d.status in ['paid', 'partial', 'unpaid', 'canceled'];
+    }
+
+    function isValidExpense(d) {
+      return d.keys().hasAll(['id', 'workspaceId', 'amount', 'description', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly([
+          'id', 'workspaceId', 'date', 'category', 'amount', 'description',
+          'paymentMethod', 'recordedBy', 'paidSource', 'paidByPartnerId',
+          'paidByPartnerName', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && isFiniteNum(d.amount, 0, 100000000)
+        && isOptStr(d.description, 400);
+    }
+
+    function isValidCheck(d) {
+      return d.keys().hasAll(['id', 'workspaceId', 'checkNumber', 'amount', 'type', 'status', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly([
+          'id', 'workspaceId', 'checkNumber', 'bankName', 'amount', 'dueDate',
+          'drawerName', 'clientId', 'supplierId', 'settledJournalId', 'type', 'status',
+          'contractId', 'notes', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyStr(d.checkNumber, 80)
+        && isFiniteNum(d.amount, 0, 100000000)
+        && d.type in ['incoming', 'outgoing']
+        && d.status in ['pending', 'cleared', 'bounced', 'canceled'];
+    }
+
+    function isValidPayroll(d) {
+      return d.keys().hasAll(['id', 'workspaceId', 'technicianName', 'amount', 'status', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly([
+          'id', 'workspaceId', 'technicianName', 'projectName', 'amount', 'date',
+          'status', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyStr(d.technicianName, 140)
+        && isFiniteNum(d.amount, 0, 10000000)
+        && d.status in ['paid', 'pending'];
+    }
+
+    function isValidTicket(d) {
+      return d.keys().hasAll(['id', 'workspaceId', 'clientName', 'status', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly([
+          'id', 'workspaceId', 'clientName', 'clientPhone', 'systemInfo',
+          'issueDescription', 'status', 'priority', 'date', 'technician', 'projectId',
+          'productId', 'serialNumber', 'warrantyEndDate', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyStr(d.clientName, 160)
+        && d.status in ['open', 'in_progress', 'resolved'];
+    }
+
+    function isValidSolarSystem(d) {
+      return d.keys().hasAll(['id', 'workspaceId', 'name', 'capacityKW', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly([
+          'id', 'workspaceId', 'name', 'capacityKW', 'price', 'description',
+          'components', 'warrantyYears', 'targetAudience', 'imageUrl',
+          'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyStr(d.name, 200)
+        && isFiniteNum(d.capacityKW, 0, 100000);
+    }
+
+    function isValidCurrency(d) {
+      return d.keys().hasAll(['id', 'workspaceId', 'code', 'name', 'symbol', 'rateToUSD', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly([
+          'id', 'workspaceId', 'code', 'name', 'symbol', 'rateToUSD',
+          'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyStr(d.code, 12)
+        && isFiniteNum(d.rateToUSD, 0.0001, 100000);
+    }
+
+    function isValidPartner(d) {
+      return d.keys().hasAll(['id', 'workspaceId', 'name', 'sharePercentage', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly([
+          'id', 'workspaceId', 'name', 'role', 'sharePercentage', 'investedCapital',
+          'phone', 'notes', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyStr(d.name, 140)
+        && isFiniteNum(d.sharePercentage, 0, 100);
+    }
+
+    function isValidPartnerMovement(d) {
+      return d.keys().hasAll(['id', 'workspaceId', 'partnerId', 'type', 'amount', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly([
+          'id', 'workspaceId', 'date', 'partnerId', 'partnerName', 'type',
+          'fundAccount', 'amount', 'description', 'relatedExpenseId', 'recordedBy',
+          'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && isFiniteNum(d.amount, 0, 100000000);
+    }
+
+    function isValidJournalEntry(d) {
+      return d.keys().hasAll(['id', 'workspaceId', 'debitAccount', 'creditAccount', 'amount', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly([
+          'id', 'workspaceId', 'date', 'description', 'debitAccount', 'creditAccount',
+          'amount', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyStr(d.debitAccount, 180)
+        && isNonEmptyStr(d.creditAccount, 180)
+        && isFiniteNum(d.amount, 0, 100000000);
+    }
+
+    function isValidContractCatalog(d) {
+      return d.keys().hasAll(['id', 'workspaceId', 'category', 'name', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly([
+          'id', 'workspaceId', 'category', 'name', 'warranty', 'power', 'powerType',
+          'voltageClass', 'linkedProductId', 'suppliers', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyStr(d.name, 200);
+    }
+
+    function isValidSavedContract(d) {
+      return d.keys().hasAll(['id', 'workspaceId', 'updatedAtIso', 'state', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly([
+          'id', 'workspaceId', 'updatedAtIso', 'state', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && d.state is map
+        && isNonEmptyStr(d.updatedAtIso, 64);
+    }
+
+    function isValidContractAttachment(d) {
+      return d.keys().hasAll(['id', 'workspaceId', 'title', 'category', 'dataUrl', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly([
+          'id', 'workspaceId', 'title', 'category', 'contractNumber', 'clientName',
+          'dataUrl', 'mimeType', 'uploadedAt', 'notes', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyStr(d.title, 200)
+        && isNonEmptyStr(d.dataUrl, 900000);
+    }
+
+    function isValidDailyGoal(d) {
+      return d.keys().hasAll(['id', 'workspaceId', 'title', 'status', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly([
+          'id', 'workspaceId', 'date', 'dueDate', 'deadline', 'title', 'assigneeName',
+          'teamRole', 'category', 'targetValue', 'unitLabel', 'status', 'achievedAt',
+          'notes', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyStr(d.title, 240)
+        && d.status in ['pending', 'achieved'];
+    }
+
+    function isValidQuotation(d) {
+      return d.keys().hasAll(['id', 'workspaceId', 'quotationNumber', 'items', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly([
+          'id', 'workspaceId', 'quotationNumber', 'date', 'validityDays', 'clientId',
+          'clientName', 'clientPhone', 'clientAddress', 'projectName', 'taxMode',
+          'discount', 'notes', 'items', 'updatedAtIso', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyStr(d.quotationNumber, 80)
+        && d.items is list;
+    }
+
+    function isValidWizardTemplate(d) {
+      return d.keys().hasAll(['id', 'workspaceId', 'name', 'contractType', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly([
+          'id', 'workspaceId', 'name', 'description', 'createdAtIso', 'isBuiltIn',
+          'contractType', 'siteType', 'targetKw', 'phaseType', 'voltageClass', 'batteryOption',
+          'includeWind', 'includeProtectionAndMounting', 'mountingSurface', 'priorityNeed',
+          'currency', 'taxMode', 'downPaymentPercent', 'clientCashPercent',
+          'targetMarginPercent', 'cableDistanceMeters', 'installmentsCount', 'executionDays',
+          'warrantyYears', 'freeMaintMonths', 'maintenanceReason', 'paymentNotes',
+          'customTerms', 'selectedItems', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyStr(d.name, 160);
+    }
+
+    function isValidEnergySettings(d) {
+      return d.keys().hasAll([
+          'id', 'workspaceId', 'defaultKwhPrice', 'defaultPanelWattage',
+          'panelModels', 'inverterModels', 'batteryModels', 'createdAt', 'updatedAt'
+        ])
+        && d.keys().hasOnly([
+          'id', 'workspaceId', 'defaultKwhPrice', 'defaultPanelWattage',
+          'panelModels', 'inverterModels', 'batteryModels', 'production',
+          'profitRules', 'coefficients', 'updatedAtIso', 'updatedBy',
+          'createdAt', 'updatedAt'
+        ])
+        && isFiniteNum(d.defaultKwhPrice, 0.05, 50)
+        && isFiniteNum(d.defaultPanelWattage, 50, 2000)
+        && d.panelModels is list && d.panelModels.size() <= 60
+        && d.inverterModels is list && d.inverterModels.size() <= 100
+        && d.batteryModels is list && d.batteryModels.size() <= 100;
+    }
+
+    function isValidAiUsageLogCreate(d, logId) {
+      return isValidId(logId)
+        && d.keys().hasAll([
+          'id', 'workspaceId', 'timestampIso', 'userLabel', 'requestCount',
+          'charCount', 'status', 'provider', 'mode', 'createdAt', 'updatedAt'
+        ])
+        && d.keys().hasOnly([
+          'id', 'workspaceId', 'timestampIso', 'userLabel', 'requestCount',
+          'charCount', 'status', 'provider', 'mode', 'systemType', 'errorReason',
+          'createdAt', 'updatedAt'
+        ])
+        && d.id == logId
+        && d.workspaceId == 'rawafid-main'
+        && isNonEmptyStr(d.timestampIso, 64)
+        && isNonEmptyStr(d.userLabel, 120)
+        && isFiniteNum(d.requestCount, 1, 5000)
+        && isFiniteNum(d.charCount, 0, 5000)
+        && d.status in ['success', 'rate_limited', 'cooldown', 'domain_blocked', 'validation_rejected', 'fallback', 'error']
+        && d.provider in ['gemini-free-tier', 'groq', 'local-knowledge-engine', 'openai-compatible-free', 'cache', 'guard']
+        && d.mode in ['explain', 'chat']
+        && (!('systemType' in d) || isOptStr(d.systemType, 40))
+        && (!('errorReason' in d) || isOptStr(d.errorReason, 240))
+        && d.createdAt == request.time
+        && d.updatedAt == request.time;
+    }
+
+    function isValidAiLogCreate(d, logId) {
+      return isValidId(logId)
+        && d.keys().hasAll([
+          'id', 'workspaceId', 'timestamp', 'timestampIso', 'provider',
+          'status', 'error', 'responseTime', 'userId', 'createdAt', 'updatedAt'
+        ])
+        && d.keys().hasOnly([
+          'id', 'workspaceId', 'timestamp', 'timestampIso', 'provider',
+          'status', 'error', 'responseTime', 'userId', 'createdAt', 'updatedAt'
+        ])
+        && d.id == logId
+        && d.workspaceId == 'rawafid-main'
+        && d.timestamp == request.time
+        && isNonEmptyStr(d.timestampIso, 64)
+        && d.provider in ['gemini', 'groq', 'local', 'cache', 'guard']
+        && d.status in ['success', 'fallback', 'cache_hit', 'rate_limited', 'error']
+        && d.error is string && d.error.size() <= 400
+        && isFiniteNum(d.responseTime, 0, 600000)
+        && isNonEmptyStr(d.userId, 120)
+        && d.createdAt == request.time
+        && d.updatedAt == request.time;
+    }
+
+    function isValidSolarKnowledgeArticle(d, docId) {
+      return isValidId(docId)
+        && d.keys().hasAll([
+          'id', 'workspaceId', 'category', 'title', 'content',
+          'keywords', 'isPublished', 'sortOrder', 'createdAt', 'updatedAt'
+        ])
+        && d.keys().hasOnly([
+          'id', 'workspaceId', 'category', 'title', 'content',
+          'keywords', 'isPublished', 'sortOrder', 'createdAt', 'updatedAt'
+        ])
+        && d.id == docId
+        && d.workspaceId == 'rawafid-main'
+        && d.category in ['solar_article', 'deye', 'jinko', 'hv_battery', 'faq']
+        && isNonEmptyStr(d.title, 200)
+        && isNonEmptyStr(d.content, 6000)
+        && d.keywords is list && d.keywords.size() <= 20
+        && d.isPublished is bool
+        && isFiniteNum(d.sortOrder, 0, 10000);
+    }
+
+    // ------------------------------------------------------------------
+    // 4. Collection Rules
+    // ------------------------------------------------------------------
+    match /test/{docId} {
+      allow get: if docId == 'connection';
+    }
+
+    match /user_directory/{emailId} {
+      allow get: if isAdminOrSuperAdmin() || (isEmailVerified() && emailId == authEmail());
+      allow list: if isAdminOrSuperAdmin();
+      allow create: if isValidUserDirDoc(incoming(), emailId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isSuperAdmin()
+          || (isAdmin() && incoming().role in ['editor', 'viewer'])
+        );
+      allow update: if isValidUserDirDoc(incoming(), emailId)
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isSuperAdmin() && !(emailId == 'eng.izzbadarin@gmail.com' && (incoming().role != 'super_admin' || incoming().status != 'active')))
+          || (isAdmin() && existing().role in ['editor', 'viewer'] && incoming().role in ['editor', 'viewer'])
+        );
+      allow delete: if (isSuperAdmin() && emailId != 'eng.izzbadarin@gmail.com')
+        || (isAdmin() && existing().role in ['editor', 'viewer']);
+    }
+
+    match /users/{uid} {
+      allow get: if isSignedIn() && request.auth.uid == uid;
+      allow create: if isEmailVerified()
+        && request.auth.uid == uid
+        && isValidUserSessionDoc(incoming(), uid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isEmailVerified()
+        && request.auth.uid == uid
+        && isValidUserSessionDoc(incoming(), uid)
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isSuperAdmin();
+    }
+
+    match /workspace_settings/{settingId} {
+      allow get: if settingId == 'main' && isViewerOrAbove();
+      allow list: if false;
+      allow create: if settingId == 'main'
+        && isSuperAdmin()
+        && isValidWorkspaceSettings(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if settingId == 'main'
+        && isSuperAdmin()
+        && isValidWorkspaceSettings(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /public_showcase/{docId} {
+      allow get: if docId == 'main';
+      allow list: if false;
+      allow create, update: if docId == 'main'
+        && isEditorOrAbove()
+        && isValidPublicShowcase(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /public_site_config/{docId} {
+      allow get: if docId == 'main' && isViewerOrAbove();
+      allow list: if false;
+      allow create: if docId == 'main'
+        && isEditorOrAbove()
+        && incoming().keys().hasAll(['workspaceId', 'publicSiteConfig', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['workspaceId', 'publicSiteConfig', 'updatedBy', 'createdAt', 'updatedAt'])
+        && incoming().workspaceId == 'rawafid-main'
+        && incoming().publicSiteConfig is map
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if docId == 'main'
+        && isEditorOrAbove()
+        && incoming().keys().hasAll(['workspaceId', 'publicSiteConfig', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['workspaceId', 'publicSiteConfig', 'updatedBy', 'createdAt', 'updatedAt'])
+        && incoming().workspaceId == 'rawafid-main'
+        && incoming().publicSiteConfig is map
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /public_inquiries/{inquiryId} {
+      allow get, list: if isEditorOrAbove();
+      allow create: if isValidPublicInquiryCreate(incoming(), inquiryId);
+      allow update: if isEditorOrAbove() && isValidPublicInquiryUpdate(incoming(), inquiryId);
+      allow delete: if isAdminOrSuperAdmin();
+    }
+
+    match /erp_projects/{docId} {
+      allow get, list: if isViewerOrAbove();
+      allow create: if isEditorOrAbove() && hasErpEnvelopeCreate(incoming(), docId) && isValidProject(incoming());
+      allow update: if isEditorOrAbove() && hasErpEnvelopeUpdate(incoming(), docId) && isValidProject(incoming());
+      allow delete: if isAdminOrSuperAdmin();
+    }
+
+    match /erp_products/{docId} {
+      allow get, list: if isViewerOrAbove();
+      allow create: if isAdminOrSuperAdmin() && hasErpEnvelopeCreate(incoming(), docId) && isValidProduct(incoming());
+      allow update: if hasErpEnvelopeUpdate(incoming(), docId)
+        && isValidProduct(incoming())
+        && (
+          isAdminOrSuperAdmin()
+          || (
+            isEditorOrAbove()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['stockQty', 'updatedAt', 'updatedBy'])
+          )
+        );
+      allow delete: if isAdminOrSuperAdmin();
+    }
+
+    match /erp_clients/{docId} {
+      allow get, list: if isViewerOrAbove();
+      allow create: if isEditorOrAbove() && hasErpEnvelopeCreate(incoming(), docId) && isValidClient(incoming());
+      allow update: if isEditorOrAbove() && hasErpEnvelopeUpdate(incoming(), docId) && isValidClient(incoming());
+      allow delete: if isAdminOrSuperAdmin();
+    }
+
+    match /erp_suppliers/{docId} {
+      allow get, list: if isViewerOrAbove();
+      allow create: if isAdminOrSuperAdmin() && hasErpEnvelopeCreate(incoming(), docId) && isValidSupplier(incoming());
+      allow update: if isAdminOrSuperAdmin() && hasErpEnvelopeUpdate(incoming(), docId) && isValidSupplier(incoming());
+      allow delete: if isSuperAdmin();
+    }
+
+    match /erp_invoices/{docId} {
+      allow get, list: if isViewerOrAbove();
+      allow create: if isEditorOrAbove() && hasErpEnvelopeCreate(incoming(), docId) && isValidInvoice(incoming());
+      allow update: if isEditorOrAbove() && hasErpEnvelopeUpdate(incoming(), docId) && isValidInvoice(incoming());
+      allow delete: if isAdminOrSuperAdmin();
+    }
+
+    match /erp_daily_sales/{docId} {
+      allow get, list: if isViewerOrAbove();
+      allow create: if isEditorOrAbove() && hasErpEnvelopeCreate(incoming(), docId) && isValidDailySale(incoming());
+      allow update: if isEditorOrAbove() && hasErpEnvelopeUpdate(incoming(), docId) && isValidDailySale(incoming());
+      allow delete: if isAdminOrSuperAdmin();
+    }
+
+    match /erp_expenses/{docId} {
+      allow get, list: if isViewerOrAbove();
+      allow create: if isEditorOrAbove() && hasErpEnvelopeCreate(incoming(), docId) && isValidExpense(incoming());
+      allow update: if isEditorOrAbove() && hasErpEnvelopeUpdate(incoming(), docId) && isValidExpense(incoming());
+      allow delete: if isAdminOrSuperAdmin();
+    }
+
+    match /erp_checks/{docId} {
+      allow get, list: if isViewerOrAbove();
+      allow create: if isEditorOrAbove() && hasErpEnvelopeCreate(incoming(), docId) && isValidCheck(incoming());
+      allow update: if isEditorOrAbove() && hasErpEnvelopeUpdate(incoming(), docId) && isValidCheck(incoming());
+      allow delete: if isAdminOrSuperAdmin();
+    }
+
+    match /erp_payrolls/{docId} {
+      allow get, list: if isViewerOrAbove();
+      allow create: if isEditorOrAbove() && hasErpEnvelopeCreate(incoming(), docId) && isValidPayroll(incoming());
+      allow update: if isEditorOrAbove() && hasErpEnvelopeUpdate(incoming(), docId) && isValidPayroll(incoming());
+      allow delete: if isAdminOrSuperAdmin();
+    }
+
+    match /erp_tickets/{docId} {
+      allow get, list: if isViewerOrAbove();
+      allow create: if isEditorOrAbove() && hasErpEnvelopeCreate(incoming(), docId) && isValidTicket(incoming());
+      allow update: if isEditorOrAbove() && hasErpEnvelopeUpdate(incoming(), docId) && isValidTicket(incoming());
+      allow delete: if isAdminOrSuperAdmin();
+    }
+
+    match /erp_solar_systems/{docId} {
+      allow get, list: if isViewerOrAbove();
+      allow create: if isEditorOrAbove() && hasErpEnvelopeCreate(incoming(), docId) && isValidSolarSystem(incoming());
+      allow update: if isEditorOrAbove() && hasErpEnvelopeUpdate(incoming(), docId) && isValidSolarSystem(incoming());
+      allow delete: if isAdminOrSuperAdmin();
+    }
+
+    match /erp_currencies/{docId} {
+      allow get, list: if isViewerOrAbove();
+      allow create: if isEditorOrAbove() && hasErpEnvelopeCreate(incoming(), docId) && isValidCurrency(incoming());
+      allow update: if isEditorOrAbove() && hasErpEnvelopeUpdate(incoming(), docId) && isValidCurrency(incoming());
+      allow delete: if isAdminOrSuperAdmin();
+    }
+
+    match /erp_partners/{docId} {
+      allow get, list: if isViewerOrAbove();
+      allow create: if isEditorOrAbove() && hasErpEnvelopeCreate(incoming(), docId) && isValidPartner(incoming());
+      allow update: if isEditorOrAbove() && hasErpEnvelopeUpdate(incoming(), docId) && isValidPartner(incoming());
+      allow delete: if isAdminOrSuperAdmin();
+    }
+
+    match /erp_partner_movements/{docId} {
+      allow get, list: if isViewerOrAbove();
+      allow create: if isEditorOrAbove() && hasErpEnvelopeCreate(incoming(), docId) && isValidPartnerMovement(incoming());
+      allow update: if isEditorOrAbove() && hasErpEnvelopeUpdate(incoming(), docId) && isValidPartnerMovement(incoming());
+      allow delete: if isAdminOrSuperAdmin();
+    }
+
+    match /erp_journal_entries/{docId} {
+      allow get, list: if isViewerOrAbove();
+      allow create: if isEditorOrAbove() && hasErpEnvelopeCreate(incoming(), docId) && isValidJournalEntry(incoming());
+      allow update: if isEditorOrAbove() && hasErpEnvelopeUpdate(incoming(), docId) && isValidJournalEntry(incoming());
+      allow delete: if isAdminOrSuperAdmin();
+    }
+
+    match /erp_contract_catalog/{docId} {
+      allow get, list: if isViewerOrAbove();
+      allow create: if isEditorOrAbove() && hasErpEnvelopeCreate(incoming(), docId) && isValidContractCatalog(incoming());
+      allow update: if isEditorOrAbove() && hasErpEnvelopeUpdate(incoming(), docId) && isValidContractCatalog(incoming());
+      allow delete: if isAdminOrSuperAdmin();
+    }
+
+    match /erp_saved_contracts/{docId} {
+      allow get, list: if isViewerOrAbove();
+      allow create: if isEditorOrAbove() && hasErpEnvelopeCreate(incoming(), docId) && isValidSavedContract(incoming());
+      allow update: if isEditorOrAbove() && hasErpEnvelopeUpdate(incoming(), docId) && isValidSavedContract(incoming());
+      allow delete: if isAdminOrSuperAdmin();
+    }
+
+    match /erp_contract_attachments/{docId} {
+      allow get, list: if isViewerOrAbove();
+      allow create: if isEditorOrAbove() && hasErpEnvelopeCreate(incoming(), docId) && isValidContractAttachment(incoming());
+      allow update: if isEditorOrAbove() && hasErpEnvelopeUpdate(incoming(), docId) && isValidContractAttachment(incoming());
+      allow delete: if isAdminOrSuperAdmin();
+    }
+
+    match /erp_daily_goals/{docId} {
+      allow get, list: if isViewerOrAbove();
+      allow create: if isEditorOrAbove() && hasErpEnvelopeCreate(incoming(), docId) && isValidDailyGoal(incoming());
+      allow update: if isEditorOrAbove() && hasErpEnvelopeUpdate(incoming(), docId) && isValidDailyGoal(incoming());
+      allow delete: if isAdminOrSuperAdmin();
+    }
+
+    match /erp_quotations/{docId} {
+      allow get, list: if isViewerOrAbove();
+      allow create: if isEditorOrAbove() && hasErpEnvelopeCreate(incoming(), docId) && isValidQuotation(incoming());
+      allow update: if isEditorOrAbove() && hasErpEnvelopeUpdate(incoming(), docId) && isValidQuotation(incoming());
+      allow delete: if isAdminOrSuperAdmin();
+    }
+
+    match /erp_wizard_templates/{docId} {
+      allow get, list: if isViewerOrAbove();
+      allow create: if isEditorOrAbove() && hasErpEnvelopeCreate(incoming(), docId) && isValidWizardTemplate(incoming());
+      allow update: if isEditorOrAbove() && hasErpEnvelopeUpdate(incoming(), docId) && isValidWizardTemplate(incoming());
+      allow delete: if isAdminOrSuperAdmin();
+    }
+
+    match /EnergySettings/{docId} {
+      allow get, list: if isViewerOrAbove();
+      allow create: if isAdminOrSuperAdmin() && hasErpEnvelopeCreate(incoming(), docId) && isValidEnergySettings(incoming());
+      allow update: if isAdminOrSuperAdmin() && hasErpEnvelopeUpdate(incoming(), docId) && isValidEnergySettings(incoming());
+      allow delete: if isSuperAdmin();
+    }
+
+    match /ai_usage_logs/{logId} {
+      allow get, list: if isAdminOrSuperAdmin();
+      allow create: if isValidAiUsageLogCreate(incoming(), logId);
+      allow update: if false;
+      allow delete: if isSuperAdmin();
+    }
+
+    match /ai_logs/{logId} {
+      allow get, list: if isAdminOrSuperAdmin();
+      allow create: if isValidAiLogCreate(incoming(), logId);
+      allow update: if false;
+      allow delete: if isSuperAdmin();
+    }
+
+    match /solar_knowledge_base/{docId} {
+      allow get: if (resource.data.isPublished == true) || isViewerOrAbove();
+      allow list: if isViewerOrAbove() || (resource.data.isPublished == true);
+      allow create: if isEditorOrAbove() && hasErpEnvelopeCreate(incoming(), docId) && isValidSolarKnowledgeArticle(incoming(), docId);
+      allow update: if isEditorOrAbove() && hasErpEnvelopeUpdate(incoming(), docId) && isValidSolarKnowledgeArticle(incoming(), docId);
+      allow delete: if isAdminOrSuperAdmin();
+    }
+
+    match /erp_audit_logs/{docId} {
+      allow get, list: if isAdminOrSuperAdmin();
+      allow create: if isViewerOrAbove()
+        && hasErpEnvelopeCreate(incoming(), docId)
+        && isValidAuditLog(incoming(), docId)
+        && (isAdminOrSuperAdmin() || incoming().performedBy.lower() == authEmail());
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // 5. Catch-all Default Deny
+    // ------------------------------------------------------------------
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
