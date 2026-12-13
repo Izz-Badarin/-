@@ -73,7 +73,7 @@ function getFirebaseApiKey(): string {
   );
 }
 
-function getFirebaseProjectId(): string {
+export function getFirebaseProjectId(): string {
   return (
     process.env.VITE_FIREBASE_PROJECT_ID?.trim() ||
     process.env.FIREBASE_PROJECT_ID?.trim() ||
@@ -82,12 +82,28 @@ function getFirebaseProjectId(): string {
   );
 }
 
-function getFirestoreDatabaseId(): string {
+export function getFirestoreDatabaseId(): string {
   return (
     process.env.VITE_FIREBASE_DATABASE_ID?.trim() ||
+    process.env.FIREBASE_DATABASE_ID?.trim() ||
     appletConfig.firestoreDatabaseId?.trim() ||
     '(default)'
   );
+}
+
+export function getFirestoreRestContext(): {
+  projectId: string;
+  databaseId: string;
+  documentsBaseUrl: string;
+} {
+  const projectId = getFirebaseProjectId();
+  const databaseId = getFirestoreDatabaseId();
+  const documentsBaseUrl = projectId
+    ? `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+        projectId
+      )}/databases/${encodeURIComponent(databaseId)}/documents`
+    : '';
+  return { projectId, databaseId, documentsBaseUrl };
 }
 
 export function extractBearerToken(headers: Record<string, unknown> | undefined): string | null {

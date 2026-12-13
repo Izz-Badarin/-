@@ -2,36 +2,20 @@ import { Buffer } from 'node:buffer';
 import process from 'node:process';
 import { GoogleGenAI, Type } from '@google/genai';
 import { hasRoleAtLeast, verifyFirebaseRequestActor } from '../../server/firebaseAuthGuard.js';
-import { resolveGeminiApiKey, resolveGeminiModelChain } from '../../server/energyConsultant.js';
+import {
+  markGeminiModelUnsupportedTemporarily,
+  resolveGeminiApiKey,
+  resolveVerifiedGeminiModelChain,
+} from '../../server/energyConsultant.js';
+import { checkDistributedFixedWindow } from '../../server/rateLimiter.js';
 
 const DAILY_IMAGE_LIMIT = 30;
-const imageRateMap = new Map<string, { day: string; count: number; lastAt: number }>();
+const DAY_WINDOW_MS = 24 * 60 * 60 * 1000;
 
-function checkVercelImageRateLimit(actorKey: string): { allowed: boolean; remaining: number; reason?: string } {
-  const today = new Date().toISOString().split('T')[0];
-  const now = Date.now();
-  const prev = imageRateMap.get(actorKey);
-  if (!prev || prev.day !== today) {
-    imageRateMap.set(actorKey, { day: today, count: 1, lastAt: now });
-    return { allowed: true, remaining: DAILY_IMAGE_LIMIT - 1 };
-  }
-  if (now - prev.lastAt < 2500) {
-    return {
-      allowed: false,
-      remaining: Math.max(0, DAILY_IMAGE_LIMIT - prev.count),
-      reason: 'يرجى الانتظار بضع ثوانٍ بين كل طلب توليد صورة وآخر.',
-    };
-  }
-  if (prev.count >= DAILY_IMAGE_LIMIT) {
-    return {
-      allowed: false,
-      remaining: 0,
-      reason: `تم الوصول للحد اليومي المجاني (${DAILY_IMAGE_LIMIT} صورة يومياً).`,
-    };
-  }
-  prev.count += 1;
-  prev.lastAt = now;
-  return { allowed: true, remaining: DAILY_IMAGE_LIMIT - prev.count };
+function isModelNotFoundError(err: any): boolean {
+  const msg = String(err?.message || err || '').toLowerCase();
+  const status = Number(err?.status ?? err?.statusCode ?? err?.code ?? 0);
+  return status === 404 || msg.includes('not_found') || msg.includes('not found');
 }
 
 const CATEGORY_PHOTO_HINTS: Record<string, { subject: string; arSpecs: string }> = {
@@ -109,8 +93,19 @@ export default async function handler(req: any, res: any) {
       return;
     }
 
-    const rateCheck = checkVercelImageRateLimit(actor.email || 'staff');
+    const rateCheck = await checkDistributedFixedWindow({
+      namespace: 'product-image-gen',
+      key: actor.email || 'staff',
+      maxHits: DAILY_IMAGE_LIMIT,
+      windowMs: DAY_WINDOW_MS,
+      cooldownMs: 2500,
+      cooldownMessage: 'يرجى الانتظار بضع ثوانٍ بين كل طلب توليد صورة وآخر.',
+      limitMessage: `تم الوصول للحد اليومي المجاني (${DAILY_IMAGE_LIMIT} صورة يومياً).`,
+    });
     if (!rateCheck.allowed) {
+      if (rateCheck.retryAfterSeconds) {
+        res.setHeader('Retry-After', String(rateCheck.retryAfterSeconds));
+      }
       res.status(429).json({
         error: rateCheck.reason || 'تم تجاوز الحد المسموح مؤقتاً، حاول بعد قليل.',
         remaining: rateCheck.remaining,
@@ -155,7 +150,7 @@ export default async function handler(req: any, res: any) {
         .filter(Boolean)
         .join('\n');
 
-      for (const modelName of resolveGeminiModelChain()) {
+      for (const modelName of await resolveVerifiedGeminiModelChain()) {
         try {
           const geminiResp = await ai.models.generateContent({
             model: modelName,
@@ -184,8 +179,11 @@ export default async function handler(req: any, res: any) {
           }
           usedGemini = true;
           break;
-        } catch {
-          // Try next configured Gemini model or fall back to deterministic prompt
+        } catch (geminiErr) {
+          if (isModelNotFoundError(geminiErr)) {
+            markGeminiModelUnsupportedTemporarily(modelName);
+          }
+          // Try next verified Gemini model or fall back to deterministic prompt
         }
       }
     }
@@ -217,6 +215,7 @@ export default async function handler(req: any, res: any) {
       imageUrl: dataUrl,
       suggestedSpecs,
       provider: usedGemini ? 'gemini+pollinations-flux' : 'pollinations-flux',
+      remainingDaily: rateCheck.remaining,
     });
   } catch {
     res.status(500).json({ error: 'حدث خطأ أثناء توليد صورة المنتج بالذكاء الاصطناعي.' });

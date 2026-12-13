@@ -72,16 +72,33 @@ import {
 import { parseAndValidateExcelBuffer } from '../src/utils/excelProductImport.js';
 import { extractBearerToken, verifyFirebaseRequestActor } from '../server/firebaseAuthGuard.js';
 import {
+  clearEnergyConsultantCacheForTests,
+  clearGeminiModelVerificationCacheForTests,
   DEFAULT_GEMINI_FALLBACK_MODEL,
   DEFAULT_GEMINI_PRIMARY_MODEL,
+  isDeprecatedGeminiModelId,
   resolveGeminiFallbackModels,
   resolveGeminiModelChain,
   resolveGeminiPrimaryModel,
+  resolveVerifiedGeminiModelChain,
+  verifyConfiguredGeminiModels,
 } from '../server/energyConsultant.js';
+import { resetGuardQuotaForTests } from '../server/energyConsultantGuard.js';
+import {
+  checkDistributedFixedWindow,
+  getRateLimiterBackendMode,
+  resetRateLimiterForTests,
+} from '../server/rateLimiter.js';
 import { createApiApp } from '../server.js';
 import vercelHealthHandler from '../api/health.js';
 import vercelSearchImageHandler from '../api/products/search-image.js';
 import vercelGenerateProductImageHandler from '../api/ai/generate-product-image.js';
+import vercelEnergyConsultantHandler from '../api/ai/energy-consultant.js';
+import vercelFinancialConsultantHandler from '../api/ai/financial-consultant.js';
+import vercelAiLogsHandler from '../api/ai/logs.js';
+import vercelAiUsageLogsHandler from '../api/ai/usage-logs.js';
+import vercelKnowledgeBaseHandler from '../api/ai/knowledge-base.js';
+import vercelKnowledgeBaseDeleteHandler from '../api/ai/knowledge-base/[id].js';
 import type {
   EnergySettings,
   Product,
@@ -1939,6 +1956,17 @@ test('Express API enforces Firebase auth & RBAC on AI, image, log, and internal 
     }
 
     if (url.includes('generativelanguage.googleapis.com/')) {
+      if (url.includes('/models?') || url.endsWith('/models')) {
+        return new Response(
+          JSON.stringify({
+            models: [
+              { name: 'models/gemini-primary-test-model', supportedActions: ['generateContent'] },
+              { name: 'models/gemini-fallback-test-model', supportedActions: ['generateContent'] },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
       const modelMatch = url.match(/models\/([^/:?]+)/);
       const modelName = modelMatch?.[1] || 'unknown';
       geminiCalledModels.push(modelName);
@@ -2112,6 +2140,7 @@ test('Express API enforces Firebase auth & RBAC on AI, image, log, and internal 
     assert.equal(adminUsageRes.status, 200);
     assert.ok(Array.isArray(adminUsageRes.data.logs));
 
+    clearGeminiModelVerificationCacheForTests();
     geminiCalledModels.length = 0;
     const finRes = await reqJson('/api/ai/financial-consultant', 'POST', 'test-token-admin-role-0004', {
       focusArea: 'all',
@@ -2139,6 +2168,8 @@ test('Express API enforces Firebase auth & RBAC on AI, image, log, and internal 
 test('Vercel serverless handlers enforce Firebase auth & RBAC and sanitize /api/health', async () => {
   const prevGeminiKey = process.env.GEMINI_API_KEY;
   const originalFetch = globalThis.fetch;
+  resetRateLimiterForTests();
+  clearGeminiModelVerificationCacheForTests();
   process.env.GEMINI_API_KEY = 'AIzaSyTestFakeCredentialTokenForUnitSuite1234';
 
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -2196,6 +2227,17 @@ test('Vercel serverless handlers enforce Firebase auth & RBAC and sanitize /api/
     }
 
     if (url.includes('generativelanguage.googleapis.com/')) {
+      if (url.includes('/models?') || url.endsWith('/models')) {
+        return new Response(
+          JSON.stringify({
+            models: [
+              { name: 'models/gemini-4-hydrogen', supportedActions: ['generateContent'] },
+              { name: 'models/gemini-3.5-flash-lite', supportedActions: ['generateContent'] },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
       return new Response(
         JSON.stringify({
           candidates: [
@@ -2223,7 +2265,7 @@ test('Vercel serverless handlers enforce Firebase auth & RBAC and sanitize /api/
   try {
     // Health handler hides keySource
     const healthRes = createMockVercelRes();
-    vercelHealthHandler({}, healthRes);
+    await vercelHealthHandler({}, healthRes);
     assert.equal(healthRes.statusCode, 200);
     assert.equal(healthRes.body.ok, true);
     assert.equal('keySource' in (healthRes.body.aiMonitor || {}), false);
@@ -2271,6 +2313,614 @@ test('Vercel serverless handlers enforce Firebase auth & RBAC and sanitize /api/
     globalThis.fetch = originalFetch;
     if (prevGeminiKey === undefined) delete process.env.GEMINI_API_KEY;
     else process.env.GEMINI_API_KEY = prevGeminiKey;
+  }
+});
+
+// =========================================================
+// Phase 1.1 Production Readiness Verification Tests
+// =========================================================
+
+test('Gemini runtime model verification rejects deprecated/invalid models and selects live-supported models', async () => {
+  const prevKey = process.env.GEMINI_API_KEY;
+  const prevPrimary = process.env.GEMINI_MODEL;
+  const prevFallbacks = process.env.GEMINI_FALLBACK_MODELS;
+  const originalFetch = globalThis.fetch;
+
+  clearGeminiModelVerificationCacheForTests();
+  try {
+    // 1. Deprecated models blocked synchronously even if placed in env
+    process.env.GEMINI_MODEL = 'gemini-1.5-flash';
+    process.env.GEMINI_FALLBACK_MODELS = 'gemini-2.0-flash, gemini-3.1-flash-lite, gemini-3.5-flash-lite';
+    assert.equal(isDeprecatedGeminiModelId('gemini-1.5-flash'), true);
+    assert.equal(resolveGeminiPrimaryModel(), DEFAULT_GEMINI_PRIMARY_MODEL);
+    assert.deepEqual(resolveGeminiFallbackModels(), ['gemini-3.5-flash-lite']);
+
+    // 2. Live API verification drops unsupported bogus model and keeps verified live model
+    process.env.GEMINI_API_KEY = 'AIzaSyTestFakeCredentialTokenForUnitSuite1234';
+    process.env.GEMINI_MODEL = 'gemini-nonexistent-99';
+    process.env.GEMINI_FALLBACK_MODELS = 'gemini-fallback-test-model';
+
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes('generativelanguage.googleapis.com/') && url.includes('/models')) {
+        return new Response(
+          JSON.stringify({
+            models: [
+              {
+                name: 'models/gemini-fallback-test-model',
+                supportedActions: ['generateContent'],
+              },
+              {
+                name: 'models/gemini-embedding-2',
+                supportedActions: ['embedContent'],
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      throw new Error(`Unexpected fetch during model verification test: ${url}`);
+    }) as typeof globalThis.fetch;
+
+    const summary = await verifyConfiguredGeminiModels({ forceRefresh: true });
+    assert.equal(summary.status, 'partial');
+    assert.deepEqual(summary.verifiedModels, ['gemini-fallback-test-model']);
+    assert.ok(summary.rejectedModels.includes('gemini-nonexistent-99'));
+
+    const chain = await resolveVerifiedGeminiModelChain();
+    assert.deepEqual(chain, ['gemini-fallback-test-model']);
+
+    // 3. /api/health?verifyModels=1 exposes sanitized modelVerification & rateLimiterBackend
+    const hRes = createMockVercelRes();
+    await vercelHealthHandler({ query: { verifyModels: '1' } }, hRes);
+    assert.equal(hRes.statusCode, 200);
+    assert.equal(hRes.body.rateLimiterBackend, 'in-memory-instance');
+    assert.equal(hRes.body.aiMonitor.modelVerification.status, 'partial');
+    assert.equal('keySource' in (hRes.body.aiMonitor || {}), false);
+  } finally {
+    clearGeminiModelVerificationCacheForTests();
+    globalThis.fetch = originalFetch;
+    if (prevKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = prevKey;
+    if (prevPrimary === undefined) delete process.env.GEMINI_MODEL;
+    else process.env.GEMINI_MODEL = prevPrimary;
+    if (prevFallbacks === undefined) delete process.env.GEMINI_FALLBACK_MODELS;
+    else process.env.GEMINI_FALLBACK_MODELS = prevFallbacks;
+  }
+});
+
+test('Distributed rate limiter enforces limits in-memory and via Upstash Redis REST when configured', async () => {
+  const prevUrl = process.env.UPSTASH_REDIS_REST_URL;
+  const prevToken = process.env.UPSTASH_REDIS_REST_TOKEN;
+  const originalFetch = globalThis.fetch;
+
+  resetRateLimiterForTests();
+  try {
+    delete process.env.UPSTASH_REDIS_REST_URL;
+    delete process.env.UPSTASH_REDIS_REST_TOKEN;
+    assert.equal(getRateLimiterBackendMode(), 'in-memory-instance');
+
+    const mem1 = await checkDistributedFixedWindow({
+      namespace: 'unit-mem',
+      key: 'user-a',
+      maxHits: 2,
+      windowMs: 60_000,
+    });
+    assert.equal(mem1.allowed, true);
+    assert.equal(mem1.backend, 'in-memory-instance');
+
+    const mem2 = await checkDistributedFixedWindow({
+      namespace: 'unit-mem',
+      key: 'user-a',
+      maxHits: 2,
+      windowMs: 60_000,
+    });
+    assert.equal(mem2.allowed, true);
+
+    const mem3 = await checkDistributedFixedWindow({
+      namespace: 'unit-mem',
+      key: 'user-a',
+      maxHits: 2,
+      windowMs: 60_000,
+    });
+    assert.equal(mem3.allowed, false);
+
+    // Mock Upstash Redis REST pipeline
+    process.env.UPSTASH_REDIS_REST_URL = 'https://mock-upstash.upstash.io';
+    process.env.UPSTASH_REDIS_REST_TOKEN = 'mock-upstash-token-secret';
+    assert.equal(getRateLimiterBackendMode(), 'upstash-redis-rest');
+
+    let upstashCounter = 0;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.startsWith('https://mock-upstash.upstash.io/set/')) {
+        return new Response(JSON.stringify({ result: 'OK' }), { status: 200 });
+      }
+      if (url.startsWith('https://mock-upstash.upstash.io/pipeline')) {
+        upstashCounter += 1;
+        return new Response(JSON.stringify([{ result: upstashCounter }, { result: 1 }]), {
+          status: 200,
+        });
+      }
+      throw new Error(`Unexpected fetch in rateLimiter test: ${url}`);
+    }) as typeof globalThis.fetch;
+
+    const u1 = await checkDistributedFixedWindow({
+      namespace: 'unit-redis',
+      key: 'user-b',
+      maxHits: 1,
+      windowMs: 60_000,
+      cooldownMs: 2000,
+    });
+    assert.equal(u1.allowed, true);
+    assert.equal(u1.backend, 'upstash-redis-rest');
+
+    const u2 = await checkDistributedFixedWindow({
+      namespace: 'unit-redis',
+      key: 'user-b',
+      maxHits: 1,
+      windowMs: 60_000,
+      cooldownMs: 2000,
+    });
+    assert.equal(u2.allowed, false);
+    assert.equal(u2.backend, 'upstash-redis-rest');
+  } finally {
+    resetRateLimiterForTests();
+    globalThis.fetch = originalFetch;
+    if (prevUrl === undefined) delete process.env.UPSTASH_REDIS_REST_URL;
+    else process.env.UPSTASH_REDIS_REST_URL = prevUrl;
+    if (prevToken === undefined) delete process.env.UPSTASH_REDIS_REST_TOKEN;
+    else process.env.UPSTASH_REDIS_REST_TOKEN = prevToken;
+  }
+});
+
+test('All new Vercel serverless handlers enforce RBAC, Firestore REST persistence, and AI fallback cleanly', async () => {
+  const prevGeminiKey = process.env.GEMINI_API_KEY;
+  const prevGeminiModel = process.env.GEMINI_MODEL;
+  const prevGeminiFallbacks = process.env.GEMINI_FALLBACK_MODELS;
+  const originalFetch = globalThis.fetch;
+
+  clearGeminiModelVerificationCacheForTests();
+  clearEnergyConsultantCacheForTests();
+  resetGuardQuotaForTests();
+  resetRateLimiterForTests();
+
+  process.env.GEMINI_API_KEY = 'AIzaSyTestFakeCredentialTokenForUnitSuite1234';
+  process.env.GEMINI_MODEL = 'gemini-primary-test-model';
+  process.env.GEMINI_FALLBACK_MODELS = 'gemini-fallback-test-model';
+
+  const firestoreAuditCommits: Array<any> = [];
+  const firestoreAiLogs: Array<Record<string, any>> = [];
+  const firestoreAiUsageLogs: Array<Record<string, any>> = [];
+  const firestoreKbStore = new Map<string, { fields: Record<string, any> }>([
+    [
+      'kb-pub-1',
+      {
+        fields: {
+          id: { stringValue: 'kb-pub-1' },
+          workspaceId: { stringValue: 'rawafid-main' },
+          category: { stringValue: 'deye' },
+          title: { stringValue: 'مقال منشور' },
+          content: { stringValue: 'محتوى منشور حول إنفرترات Deye.' },
+          keywords: { arrayValue: { values: [{ stringValue: 'deye' }] } },
+          isPublished: { booleanValue: true },
+          sortOrder: { integerValue: '10' },
+          createdAt: { timestampValue: '2026-01-01T00:00:00Z' },
+        },
+      },
+    ],
+    [
+      'kb-draft-2',
+      {
+        fields: {
+          id: { stringValue: 'kb-draft-2' },
+          workspaceId: { stringValue: 'rawafid-main' },
+          category: { stringValue: 'faq' },
+          title: { stringValue: 'مسودة غير منشورة' },
+          content: { stringValue: 'محتوى داخلي للمحررين فقط.' },
+          keywords: { arrayValue: { values: [{ stringValue: 'draft' }] } },
+          isPublished: { booleanValue: false },
+          sortOrder: { integerValue: '20' },
+          createdAt: { timestampValue: '2026-01-01T00:00:00Z' },
+        },
+      },
+    ],
+  ]);
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+
+    if (url.includes('identitytoolkit.googleapis.com/v1/accounts:lookup')) {
+      const parsed = JSON.parse(String(init?.body || '{}')) as { idToken?: string };
+      const spec = parsed.idToken ? TOKEN_USERS[parsed.idToken] : undefined;
+      if (!spec) {
+        return new Response(JSON.stringify({ error: { message: 'INVALID_ID_TOKEN' } }), { status: 400 });
+      }
+      return new Response(
+        JSON.stringify({
+          users: [
+            {
+              localId: `uid-${spec.role}`,
+              email: spec.email,
+              emailVerified: spec.emailVerified ?? true,
+              displayName: `Test ${spec.role}`,
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    if (url.includes('firestore.googleapis.com/v1/') && url.includes('/documents/user_directory/')) {
+      const encodedEmail = url.split('/documents/user_directory/')[1]?.split('?')[0] || '';
+      const targetEmail = decodeURIComponent(encodedEmail).toLowerCase();
+      const matched = Object.values(TOKEN_USERS).find((u) => u.email.toLowerCase() === targetEmail);
+      return new Response(
+        JSON.stringify({ fields: { role: { stringValue: matched?.role || 'user' }, status: { stringValue: 'active' } } }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    if (url.includes('firestore.googleapis.com/v1/') && url.includes(':runQuery')) {
+      const parsed = JSON.parse(String(init?.body || '{}')) as {
+        structuredQuery?: { from?: Array<{ collectionId?: string }>; where?: any };
+      };
+      const col = parsed.structuredQuery?.from?.[0]?.collectionId;
+      if (col === 'ai_logs') {
+        return new Response(
+          JSON.stringify(
+            firestoreAiLogs.map((fields) => ({ document: { fields } }))
+          ),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (col === 'ai_usage_logs') {
+        return new Response(
+          JSON.stringify(
+            firestoreAiUsageLogs.map((fields) => ({ document: { fields } }))
+          ),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (col === 'solar_knowledge_base') {
+        const onlyPublished = Boolean(parsed.structuredQuery?.where);
+        const rows = Array.from(firestoreKbStore.values()).filter((doc) =>
+          onlyPublished ? doc.fields.isPublished?.booleanValue === true : true
+        );
+        return new Response(
+          JSON.stringify(rows.map((document) => ({ document }))),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+    }
+
+    if (url.includes('firestore.googleapis.com/v1/') && url.includes(':commit')) {
+      const parsed = JSON.parse(String(init?.body || '{}')) as { writes?: Array<any> };
+      for (const write of parsed.writes || []) {
+        const docName = String(write?.update?.name || write?.delete || '');
+        if (docName.includes('/erp_audit_logs/')) {
+          firestoreAuditCommits.push(write.update?.fields || {});
+        } else if (docName.includes('/ai_logs/')) {
+          firestoreAiLogs.unshift(write.update?.fields || {});
+        } else if (docName.includes('/ai_usage_logs/')) {
+          firestoreAiUsageLogs.unshift(write.update?.fields || {});
+        } else if (docName.includes('/solar_knowledge_base/')) {
+          const id = docName.split('/').pop() || '';
+          if (write.delete) {
+            firestoreKbStore.delete(id);
+          } else if (write.update?.fields) {
+            firestoreKbStore.set(id, {
+              fields: {
+                ...write.update.fields,
+                createdAt:
+                  write.update.fields.createdAt || { timestampValue: '2026-06-01T00:00:00Z' },
+              },
+            });
+          }
+        }
+      }
+      return new Response(JSON.stringify({ commitResults: [] }), { status: 200 });
+    }
+
+    if (
+      url.includes('firestore.googleapis.com/v1/') &&
+      url.includes('/documents/solar_knowledge_base/') &&
+      init?.method === 'DELETE'
+    ) {
+      const targetId = decodeURIComponent(url.split('/documents/solar_knowledge_base/')[1] || '');
+      firestoreKbStore.delete(targetId);
+      return new Response(JSON.stringify({}), { status: 200 });
+    }
+
+    if (url.includes('generativelanguage.googleapis.com/')) {
+      if (url.includes('/models?') || url.endsWith('/models')) {
+        return new Response(
+          JSON.stringify({
+            models: [
+              {
+                name: 'models/gemini-primary-test-model',
+                supportedActions: ['generateContent'],
+              },
+              {
+                name: 'models/gemini-fallback-test-model',
+                supportedActions: ['generateContent'],
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      const modelMatch = url.match(/models\/([^/:?]+)/);
+      const modelName = modelMatch?.[1] || '';
+      if (modelName === 'gemini-primary-test-model') {
+        return new Response(
+          JSON.stringify({ error: { code: 404, message: 'Model not found', status: 'NOT_FOUND' } }),
+          { status: 404, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+
+      const bodyText = String(init?.body || '');
+      const isFinancial = bodyText.includes('executiveSummary');
+      const payload = isFinancial
+        ? {
+            executiveSummary: 'تحليل مالي مستقر عبر Vercel.',
+            cashFlowHealthScore: 86,
+            cashFlowAssessment: 'السيولة إيجابية.',
+            profitMarginInsights: [
+              { title: 'تحسين هامش الألواح', detail: 'تثبيت حد أدنى للربح.', estimatedImpact: '+2.5%' },
+            ],
+            inventoryOptimization: [
+              { itemOrCategory: 'إنفرترات Deye', action: 'مراقبة الطلب', reason: 'دوران سريع' },
+            ],
+            sevenDayActionPlan: ['مراجعة الدفعات المستحقة'],
+          }
+        : {
+            summary: 'تم اختيار منظومة هجينة 10kW مناسبة لاستهلاكك اليومي.',
+            sections: [
+              { title: 'تفاصيل التوصية', bullets: ['16 لوح Jinko', 'إنفرتر Deye 10kW'] },
+            ],
+          };
+
+      return new Response(
+        JSON.stringify({
+          candidates: [{ content: { parts: [{ text: JSON.stringify(payload) }] }, finishReason: 'STOP' }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    throw new Error(`Unexpected external fetch in Phase 1.1 Vercel suite: ${url}`);
+  }) as typeof globalThis.fetch;
+
+  try {
+    // 1. /api/ai/financial-consultant: 401 unauth, 403 viewer & editor (writes audit log), 200 admin with fallback
+    const f401 = createMockVercelRes();
+    await vercelFinancialConsultantHandler({ method: 'POST', headers: {}, body: {} }, f401);
+    assert.equal(f401.statusCode, 401);
+
+    const f403Viewer = createMockVercelRes();
+    await vercelFinancialConsultantHandler(
+      { method: 'POST', headers: { authorization: 'Bearer test-token-viewer-role-0002' }, body: {} },
+      f403Viewer
+    );
+    assert.equal(f403Viewer.statusCode, 403);
+
+    const f403Editor = createMockVercelRes();
+    await vercelFinancialConsultantHandler(
+      { method: 'POST', headers: { authorization: 'Bearer test-token-editor-role-0003' }, body: {} },
+      f403Editor
+    );
+    assert.equal(f403Editor.statusCode, 403);
+    assert.equal(firestoreAuditCommits.length, 2);
+    assert.equal(firestoreAuditCommits[0].operationType?.stringValue, 'permission_denied');
+
+    const f200Admin = createMockVercelRes();
+    await vercelFinancialConsultantHandler(
+      {
+        method: 'POST',
+        headers: { authorization: 'Bearer test-token-admin-role-0004' },
+        body: { focusArea: 'all', currency: 'ILS', metrics: { totalRevenueIls: 100000 } },
+      },
+      f200Admin
+    );
+    assert.equal(f200Admin.statusCode, 200);
+    assert.equal(f200Admin.body.modelUsed, 'gemini-fallback-test-model');
+    assert.equal(f200Admin.body.cashFlowHealthScore, 86);
+
+    // 2. /api/ai/logs: 401 unauth, 403 viewer GET, 200 viewer POST (pinned userId), 200 admin GET
+    const l401 = createMockVercelRes();
+    await vercelAiLogsHandler({ method: 'GET', headers: {} }, l401);
+    assert.equal(l401.statusCode, 401);
+
+    const l403User = createMockVercelRes();
+    await vercelAiLogsHandler(
+      { method: 'POST', headers: { authorization: 'Bearer test-token-basic-user-0001' }, body: { provider: 'local' } },
+      l403User
+    );
+    assert.equal(l403User.statusCode, 403);
+
+    const l403ViewerGet = createMockVercelRes();
+    await vercelAiLogsHandler(
+      { method: 'GET', headers: { authorization: 'Bearer test-token-viewer-role-0002' } },
+      l403ViewerGet
+    );
+    assert.equal(l403ViewerGet.statusCode, 403);
+
+    const l200Post = createMockVercelRes();
+    await vercelAiLogsHandler(
+      {
+        method: 'POST',
+        headers: { authorization: 'Bearer test-token-viewer-role-0002' },
+        body: { provider: 'gemini', status: 'success', responseTime: 125, userId: 'spoofed@evil.com' },
+      },
+      l200Post
+    );
+    assert.equal(l200Post.statusCode, 200);
+    assert.equal(l200Post.body.log.userId, 'viewer.staff@example.com');
+
+    const l200AdminGet = createMockVercelRes();
+    await vercelAiLogsHandler(
+      { method: 'GET', headers: { authorization: 'Bearer test-token-admin-role-0004' } },
+      l200AdminGet
+    );
+    assert.equal(l200AdminGet.statusCode, 200);
+    assert.equal(l200AdminGet.body.logs.length, 1);
+
+    // 3. /api/ai/usage-logs: 401 unauth, 403 editor GET, 200 viewer POST, 200 admin GET
+    const u401 = createMockVercelRes();
+    await vercelAiUsageLogsHandler({ method: 'POST', headers: {}, body: {} }, u401);
+    assert.equal(u401.statusCode, 401);
+
+    const u403Editor = createMockVercelRes();
+    await vercelAiUsageLogsHandler(
+      { method: 'GET', headers: { authorization: 'Bearer test-token-editor-role-0003' } },
+      u403Editor
+    );
+    assert.equal(u403Editor.statusCode, 403);
+
+    const u200Post = createMockVercelRes();
+    await vercelAiUsageLogsHandler(
+      {
+        method: 'POST',
+        headers: { authorization: 'Bearer test-token-viewer-role-0002' },
+        body: {
+          userLabel: 'spoofed@evil.com',
+          requestCount: 1,
+          charCount: 45,
+          status: 'success',
+          provider: 'gemini-free-tier',
+          mode: 'chat',
+        },
+      },
+      u200Post
+    );
+    assert.equal(u200Post.statusCode, 200);
+    assert.equal(u200Post.body.log.userLabel, 'viewer.staff@example.com');
+
+    const u200AdminGet = createMockVercelRes();
+    await vercelAiUsageLogsHandler(
+      { method: 'GET', headers: { authorization: 'Bearer test-token-admin-role-0004' } },
+      u200AdminGet
+    );
+    assert.equal(u200AdminGet.statusCode, 200);
+    assert.equal(u200AdminGet.body.logs.length, 1);
+
+    // 4. /api/ai/knowledge-base & /api/ai/knowledge-base/[id]
+    const kbAnonGet = createMockVercelRes();
+    await vercelKnowledgeBaseHandler({ method: 'GET', headers: {} }, kbAnonGet);
+    assert.equal(kbAnonGet.statusCode, 200);
+    assert.equal(kbAnonGet.body.articles.length, 1); // published only
+
+    const kbEditorGet = createMockVercelRes();
+    await vercelKnowledgeBaseHandler(
+      { method: 'GET', headers: { authorization: 'Bearer test-token-editor-role-0003' } },
+      kbEditorGet
+    );
+    assert.equal(kbEditorGet.statusCode, 200);
+    assert.equal(kbEditorGet.body.articles.length, 2); // published + draft
+
+    const kb403Viewer = createMockVercelRes();
+    await vercelKnowledgeBaseHandler(
+      {
+        method: 'POST',
+        headers: { authorization: 'Bearer test-token-viewer-role-0002' },
+        body: { article: { id: 'kb-new', title: 'Test', content: 'Content' } },
+      },
+      kb403Viewer
+    );
+    assert.equal(kb403Viewer.statusCode, 403);
+
+    const kbEditorSave = createMockVercelRes();
+    await vercelKnowledgeBaseHandler(
+      {
+        method: 'POST',
+        headers: { authorization: 'Bearer test-token-editor-role-0003' },
+        body: {
+          article: {
+            id: 'kb-pub-1',
+            category: 'deye',
+            title: 'مقال محدث',
+            content: 'محتوى محدث حول إنفرترات Deye.',
+            isPublished: true,
+            sortOrder: 5,
+          },
+        },
+      },
+      kbEditorSave
+    );
+    assert.equal(kbEditorSave.statusCode, 200);
+    assert.equal(kbEditorSave.body.articles[0].title, 'مقال محدث');
+
+    const kbDel403 = createMockVercelRes();
+    await vercelKnowledgeBaseDeleteHandler(
+      {
+        method: 'DELETE',
+        headers: { authorization: 'Bearer test-token-editor-role-0003' },
+        query: { id: 'kb-draft-2' },
+      },
+      kbDel403
+    );
+    assert.equal(kbDel403.statusCode, 403);
+
+    const kbDel200 = createMockVercelRes();
+    await vercelKnowledgeBaseDeleteHandler(
+      {
+        method: 'DELETE',
+        headers: { authorization: 'Bearer test-token-admin-role-0004' },
+        query: { id: 'kb-draft-2' },
+      },
+      kbDel200
+    );
+    assert.equal(kbDel200.statusCode, 200);
+    assert.equal(kbDel200.body.articles.some((a: any) => a.id === 'kb-draft-2'), false);
+
+    // 5. /api/ai/energy-consultant on Vercel logs to Firestore & handles validation
+    const ec400 = createMockVercelRes();
+    await vercelEnergyConsultantHandler(
+      { method: 'POST', headers: { host: 'rawafid.vercel.app' }, body: { question: 'hi' } },
+      ec400
+    );
+    assert.equal(ec400.statusCode, 400);
+
+    const ec200 = createMockVercelRes();
+    await vercelEnergyConsultantHandler(
+      {
+        method: 'POST',
+        headers: { host: 'rawafid.vercel.app' },
+        body: {
+          question: 'اشرح لي تفاصيل المنظومة المقترحة لمنزلي وكيفية الاستفادة منها؟',
+          language: 'ar',
+          mode: 'explain',
+          calculatorContext: {
+            systemType: 'hybrid',
+            monthlyKwh: 900,
+            estimatedKw: 10,
+            panelsCount: 16,
+            panelWatt: 620,
+            recommendedInverter: 'Deye 10kW',
+            batteryKwh: 20,
+          },
+          clientSessionId: 'guest_session_test_1234',
+        },
+      },
+      ec200
+    );
+    assert.equal(ec200.statusCode, 200);
+    assert.equal(ec200.body.providerId, 'gemini-free-tier');
+    assert.ok(firestoreAiLogs.length >= 2);
+    assert.ok(firestoreAiUsageLogs.length >= 2);
+  } finally {
+    clearGeminiModelVerificationCacheForTests();
+    clearEnergyConsultantCacheForTests();
+    resetGuardQuotaForTests();
+    resetRateLimiterForTests();
+    globalThis.fetch = originalFetch;
+    if (prevGeminiKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = prevGeminiKey;
+    if (prevGeminiModel === undefined) delete process.env.GEMINI_MODEL;
+    else process.env.GEMINI_MODEL = prevGeminiModel;
+    if (prevGeminiFallbacks === undefined) delete process.env.GEMINI_FALLBACK_MODELS;
+    else process.env.GEMINI_FALLBACK_MODELS = prevGeminiFallbacks;
   }
 });
 

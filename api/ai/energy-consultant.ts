@@ -7,10 +7,14 @@ import {
   resolveGeminiPrimaryModel,
 } from '../../server/energyConsultant.js';
 import {
-  evaluateEnergyConsultantGuard,
+  evaluateEnergyConsultantGuardAsync,
   sanitizeCalculatorContextForAi,
   sanitizeKbArticlesForAi,
 } from '../../server/energyConsultantGuard.js';
+import {
+  createAiLogInFirestore,
+  createAiUsageLogInFirestore,
+} from '../../server/firestoreRest.js';
 
 export default async function handler(req: any, res: any) {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
@@ -36,11 +40,21 @@ export default async function handler(req: any, res: any) {
   );
   const kbArticles = sanitizeKbArticlesForAi(body.kbArticles);
 
-  let guard: ReturnType<typeof evaluateEnergyConsultantGuard> | null = null;
+  let guard: Awaited<ReturnType<typeof evaluateEnergyConsultantGuardAsync>> | null = null;
   try {
-    guard = evaluateEnergyConsultantGuard(req, body);
+    guard = await evaluateEnergyConsultantGuardAsync(req, body);
     if (guard.ok === false) {
       recordGuardBlockedInMonitor();
+      void createAiUsageLogInFirestore({
+        userLabel: guard.usageMeta.userKey,
+        requestCount: guard.usageMeta.requestCountInHour || 1,
+        charCount: guard.usageMeta.charCount,
+        status: guard.status,
+        provider: 'guard',
+        mode: guard.usageMeta.mode,
+        errorReason: guard.status,
+      }).catch(() => {});
+
       if (guard.retryAfterSeconds) {
         res.setHeader('Retry-After', String(guard.retryAfterSeconds));
       }
@@ -91,10 +105,42 @@ export default async function handler(req: any, res: any) {
       mode: guard.mode,
     };
 
-    const result = await handleEnergyConsultantRequest(normalizedReq, null);
+    const result = await handleEnergyConsultantRequest(normalizedReq, normalizedReq.catalogSnapshot);
+    const elapsed = result.responseTimeMs ?? Date.now() - startedAt;
+
+    await Promise.allSettled([
+      createAiLogInFirestore({
+        provider: result.cacheHit
+          ? 'cache'
+          : result.providerId === 'gemini-free-tier'
+            ? 'gemini'
+            : result.providerId === 'groq'
+              ? 'groq'
+              : 'local',
+        status: result.cacheHit
+          ? 'cache_hit'
+          : result.fallbackUsed || result.providerId === 'local-knowledge-engine'
+            ? 'fallback'
+            : 'success',
+        error: result.fallbackErrorCode || '',
+        responseTime: elapsed,
+        userId: guard.userKey,
+      }),
+      createAiUsageLogInFirestore({
+        userLabel: guard.userKey,
+        requestCount: guard.hourCount,
+        charCount: guard.charCount,
+        status: result.providerId === 'local-knowledge-engine' ? 'fallback' : 'success',
+        provider: result.cacheHit ? 'cache' : result.providerId,
+        mode: guard.mode,
+        systemType: calculatorContext?.systemType,
+        ...(result.fallbackErrorCode ? { errorReason: result.fallbackErrorCode } : {}),
+      }),
+    ]);
+
     res.status(200).json({
       ...result,
-      responseTimeMs: result.responseTimeMs ?? Date.now() - startedAt,
+      responseTimeMs: elapsed,
       usageMeta: {
         charCount: guard.charCount,
         requestCountInHour: guard.hourCount,
@@ -111,6 +157,32 @@ export default async function handler(req: any, res: any) {
   } catch (err: any) {
     console.error('[Vercel /api/ai/energy-consultant] Fallback triggered:', err?.message || err);
 
+    const elapsed = Date.now() - startedAt;
+    const errorCategory =
+      err instanceof EnergyConsultantUpstreamError ? err.errorCategory : 'SERVER_FALLBACK';
+
+    if (guard?.ok) {
+      await Promise.allSettled([
+        createAiLogInFirestore({
+          provider: 'local',
+          status: 'fallback',
+          error: errorCategory,
+          responseTime: elapsed,
+          userId: guard.userKey,
+        }),
+        createAiUsageLogInFirestore({
+          userLabel: guard.userKey,
+          requestCount: guard.hourCount,
+          charCount: guard.charCount,
+          status: 'fallback',
+          provider: 'local-knowledge-engine',
+          mode: guard.mode,
+          systemType: calculatorContext?.systemType,
+          errorReason: errorCategory,
+        }),
+      ]);
+    }
+
     const fallback = localFallback(
       {
         question: guard?.ok ? guard.question : String(body?.question || ''),
@@ -120,7 +192,7 @@ export default async function handler(req: any, res: any) {
         mode: (body?.mode === 'explain' ? 'explain' : 'chat') as 'explain' | 'chat',
       },
       undefined,
-      err instanceof EnergyConsultantUpstreamError ? err.errorCategory : 'SERVER_FALLBACK'
+      errorCategory
     );
 
     const fallbackMeta = {
@@ -135,7 +207,7 @@ export default async function handler(req: any, res: any) {
     if (isAiFallbackEnabled()) {
       res.status(200).json({
         ...fallback,
-        responseTimeMs: Date.now() - startedAt,
+        responseTimeMs: elapsed,
         usageMeta: {
           ...fallbackMeta,
           status: 'fallback',
@@ -151,7 +223,7 @@ export default async function handler(req: any, res: any) {
       error: 'تعذر إتمام الاستشارة الذكية حالياً، تم تجهيز التوصية الهندسية المحلية.',
       status: 'error',
       fallbackResponse: fallback,
-      responseTimeMs: Date.now() - startedAt,
+      responseTimeMs: elapsed,
       usageMeta: {
         ...fallbackMeta,
         status: 'error',

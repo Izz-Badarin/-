@@ -5,14 +5,29 @@ import {
   resolveGeminiApiKey,
   resolveGroqApiKey,
   resolveOpenAiChatEndpoint,
+  verifyConfiguredGeminiModels,
 } from '../server/energyConsultant.js';
+import { getRateLimiterBackendMode } from '../server/rateLimiter.js';
 
-export default function handler(_req: any, res: any) {
+function shouldVerifyModels(req: any): boolean {
+  const qVal = req?.query?.verifyModels ?? req?.query?.verify;
+  if (qVal === '1' || qVal === 'true') return true;
+  if (typeof req?.url === 'string') {
+    return /[?&](verifyModels|verify)=(1|true)\b/i.test(req.url);
+  }
+  return false;
+}
+
+export default async function handler(req: any, res: any) {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   const smtpConfigured = Boolean(process.env.SMTP_USER?.trim() && isRealSecret(process.env.SMTP_PASS));
   const resendConfigured = isRealSecret(process.env.RESEND_API_KEY);
   const emailConfigured = smtpConfigured || resendConfigured;
   const emailProvider = smtpConfigured ? 'smtp' : resendConfigured ? 'resend' : 'none';
+
+  const modelVerification = shouldVerifyModels(req)
+    ? await verifyConfiguredGeminiModels({ forceRefresh: true })
+    : undefined;
 
   const rawMonitor = getEnergyConsultantMonitorSnapshot();
   const aiMonitor = {
@@ -30,6 +45,7 @@ export default function handler(_req: any, res: any) {
     groqKeyLoaded: rawMonitor.groqKeyLoaded,
     configuredProvider: rawMonitor.configuredProvider,
     plannedModels: rawMonitor.plannedModels,
+    modelVerification: modelVerification ?? rawMonitor.modelVerification,
     errorsByCategory: rawMonitor.errorsByCategory,
     lastError: rawMonitor.lastError
       ? {
@@ -57,6 +73,7 @@ export default function handler(_req: any, res: any) {
     aiConfigured,
     emailConfigured,
     emailProvider,
+    rateLimiterBackend: getRateLimiterBackendMode(),
     aiMonitor,
   });
 }

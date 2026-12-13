@@ -2,6 +2,10 @@ import type {
   CalculatorContextPayload,
   KbArticleInput,
 } from '../src/utils/solarKnowledgeEngine.js';
+import {
+  checkDistributedFixedWindow,
+  getRateLimiterBackendMode,
+} from './rateLimiter.js';
 
 export interface GuardSuccessResult {
   ok: true;
@@ -544,3 +548,77 @@ export function evaluateEnergyConsultantGuard(
     charCount,
   };
 }
+
+export async function evaluateEnergyConsultantGuardAsync(
+  req: any,
+  body: Record<string, any>
+): Promise<EnergyGuardResult> {
+  const syncResult = evaluateEnergyConsultantGuard(req, body);
+  if (!syncResult.ok || getRateLimiterBackendMode() !== 'upstash-redis-rest') {
+    return syncResult;
+  }
+
+  const [ipMinCheck, userHourCheck] = await Promise.all([
+    checkDistributedFixedWindow({
+      namespace: 'energy-ip-min',
+      key: syncResult.ip,
+      maxHits: MAX_IP_PER_MINUTE,
+      windowMs: 60 * 1000,
+      limitMessage:
+        'استناداً إلى سجل الاستشارات الحالي، يرجى الانتظار دقيقة واحدة قبل إرسال سؤال جديد أو مراجعة التوصية الهندسية الجاهزة أدناه.',
+    }),
+    checkDistributedFixedWindow({
+      namespace: 'energy-user-hr',
+      key: syncResult.userKey,
+      maxHits: MAX_USER_HOURLY_REQUESTS,
+      windowMs: 60 * 60 * 1000,
+      limitMessage:
+        'تم الوصول إلى الحد الأقصى المسموح للاستشارات خلال هذه الساعة. يمكنك متابعة التوصية الهندسية المحلية أو التواصل مع فريق الروافد.',
+    }),
+  ]);
+
+  if (!ipMinCheck.allowed) {
+    return {
+      ok: false,
+      httpStatus: 429,
+      status: 'rate_limited',
+      error:
+        ipMinCheck.reason ||
+        'استناداً إلى سجل الاستشارات الحالي، يرجى الانتظار دقيقة واحدة قبل إرسال سؤال جديد أو مراجعة التوصية الهندسية الجاهزة أدناه.',
+      retryAfterSeconds: ipMinCheck.retryAfterSeconds ?? 60,
+      usageMeta: {
+        charCount: syncResult.charCount,
+        requestCountInHour: syncResult.hourCount,
+        dailyRequestCount: syncResult.dailyCount,
+        status: 'rate_limited',
+        userKey: syncResult.userKey,
+        modelUsed: 'guard',
+        mode: syncResult.mode,
+      },
+    };
+  }
+
+  if (!userHourCheck.allowed) {
+    return {
+      ok: false,
+      httpStatus: 429,
+      status: 'rate_limited',
+      error:
+        userHourCheck.reason ||
+        'تم الوصول إلى الحد الأقصى المسموح للاستشارات خلال هذه الساعة. يمكنك متابعة التوصية الهندسية المحلية أو التواصل مع فريق الروافد.',
+      retryAfterSeconds: userHourCheck.retryAfterSeconds ?? 300,
+      usageMeta: {
+        charCount: syncResult.charCount,
+        requestCountInHour: MAX_USER_HOURLY_REQUESTS,
+        dailyRequestCount: syncResult.dailyCount,
+        status: 'rate_limited',
+        userKey: syncResult.userKey,
+        modelUsed: 'guard',
+        mode: syncResult.mode,
+      },
+    };
+  }
+
+  return syncResult;
+}
+

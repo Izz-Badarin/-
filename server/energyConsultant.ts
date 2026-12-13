@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { GoogleGenAI, Type } from '@google/genai';
 import {
   buildRagConsultation,
@@ -58,6 +59,13 @@ export class EnergyConsultantUpstreamError extends Error {
   }
 }
 
+export interface GeminiModelVerificationSummary {
+  status: 'verified' | 'partial' | 'none_verified' | 'api_unreachable' | 'missing_key' | 'unchecked';
+  checkedAtIso: string | null;
+  verifiedModels: string[];
+  rejectedModels: string[];
+}
+
 export interface EnergyConsultantMonitorSnapshot {
   startedAtIso: string;
   totalRequests: number;
@@ -74,6 +82,7 @@ export interface EnergyConsultantMonitorSnapshot {
   keySource: 'GEMINI_API_KEY' | 'AI_CONSULTANT_API_KEY' | 'none';
   configuredProvider: string;
   plannedModels: string[];
+  modelVerification: GeminiModelVerificationSummary;
   errorsByCategory: Record<AiErrorCategory, number>;
   lastError: {
     timestampIso: string;
@@ -351,9 +360,30 @@ export function resolveGroqModel(): string {
 export const DEFAULT_GEMINI_PRIMARY_MODEL = 'gemini-4-hydrogen';
 export const DEFAULT_GEMINI_FALLBACK_MODEL = 'gemini-3.5-flash-lite';
 
+export const DEPRECATED_UNSUPPORTED_GEMINI_MODELS = new Set<string>([
+  'gemini-1.5-flash',
+  'gemini-1.5-pro',
+  'gemini-pro',
+  'gemini-2.0-flash',
+  'gemini-2.0-pro',
+  'gemini-2.0-flash-thinking',
+  'gemini-3.1-flash-lite',
+]);
+
+function normalizeModelId(raw: string): string {
+  return raw.trim().replace(/^models\//i, '');
+}
+
+export function isDeprecatedGeminiModelId(modelId: string): boolean {
+  return DEPRECATED_UNSUPPORTED_GEMINI_MODELS.has(normalizeModelId(modelId).toLowerCase());
+}
+
 export function resolveGeminiPrimaryModel(): string {
-  const configured = process.env.GEMINI_MODEL?.trim();
-  return configured || DEFAULT_GEMINI_PRIMARY_MODEL;
+  const configured = normalizeModelId(process.env.GEMINI_MODEL || '');
+  if (!configured || isDeprecatedGeminiModelId(configured)) {
+    return DEFAULT_GEMINI_PRIMARY_MODEL;
+  }
+  return configured;
 }
 
 export function resolveGeminiFallbackModels(): string[] {
@@ -364,8 +394,11 @@ export function resolveGeminiFallbackModels(): string[] {
     DEFAULT_GEMINI_FALLBACK_MODEL;
   const parsed = rawList
     .split(',')
-    .map((m) => m.trim())
-    .filter((m) => Boolean(m) && m !== primary);
+    .map((m) => normalizeModelId(m))
+    .filter((m) => Boolean(m) && m !== primary && !isDeprecatedGeminiModelId(m));
+  if (parsed.length === 0 && primary !== DEFAULT_GEMINI_FALLBACK_MODEL) {
+    return [DEFAULT_GEMINI_FALLBACK_MODEL];
+  }
   return Array.from(new Set(parsed));
 }
 
@@ -375,8 +408,202 @@ export function resolveGeminiModelChain(): string[] {
   return Array.from(new Set([primary, ...fallbacks]));
 }
 
+const MODEL_VERIFICATION_TTL_MS = 15 * 60 * 1000;
+let verificationCache: {
+  cacheKey: string;
+  expiresAtMs: number;
+  summary: GeminiModelVerificationSummary;
+} | null = null;
+const runtimeUnsupportedModels = new Map<string, number>();
+
+export function clearGeminiModelVerificationCacheForTests(): void {
+  verificationCache = null;
+  runtimeUnsupportedModels.clear();
+}
+
+export function markGeminiModelUnsupportedTemporarily(modelId: string): void {
+  const clean = normalizeModelId(modelId);
+  if (!clean) return;
+  runtimeUnsupportedModels.set(clean, Date.now() + MODEL_VERIFICATION_TTL_MS);
+  if (verificationCache) {
+    verificationCache.summary = {
+      ...verificationCache.summary,
+      verifiedModels: verificationCache.summary.verifiedModels.filter((m) => m !== clean),
+      rejectedModels: Array.from(new Set([...verificationCache.summary.rejectedModels, clean])),
+    };
+  }
+}
+
+export async function verifyConfiguredGeminiModels(options?: {
+  forceRefresh?: boolean;
+}): Promise<GeminiModelVerificationSummary> {
+  const { apiKey } = resolveGeminiApiKeyDetails();
+  const rawEnvModels = [
+    process.env.GEMINI_MODEL?.trim() || '',
+    ...(process.env.GEMINI_FALLBACK_MODELS || process.env.GEMINI_FALLBACK_MODEL || '')
+      .split(',')
+      .map((s) => s.trim()),
+  ].filter(Boolean);
+  const deprecatedRejected = rawEnvModels
+    .map((m) => normalizeModelId(m))
+    .filter((m) => isDeprecatedGeminiModelId(m));
+
+  const configuredChain = resolveGeminiModelChain();
+  if (!apiKey) {
+    return {
+      status: 'missing_key',
+      checkedAtIso: new Date().toISOString(),
+      verifiedModels: [],
+      rejectedModels: Array.from(new Set(deprecatedRejected)),
+    };
+  }
+
+  const keyHash = crypto
+    .createHash('sha256')
+    .update(`${apiKey}::${configuredChain.join(',')}::${deprecatedRejected.join(',')}`)
+    .digest('hex');
+
+  if (
+    !options?.forceRefresh &&
+    verificationCache &&
+    verificationCache.cacheKey === keyHash &&
+    verificationCache.expiresAtMs > Date.now()
+  ) {
+    return verificationCache.summary;
+  }
+
+  const ai = new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+
+  try {
+    const listPromise = (async () => {
+      const supportedSet = new Set<string>();
+      const pager = await ai.models.list({ config: { pageSize: 100 } });
+      for await (const modelItem of pager) {
+        const cleanName = normalizeModelId(String(modelItem?.name || ''));
+        if (!cleanName) continue;
+        const actions = Array.isArray((modelItem as any)?.supportedActions)
+          ? ((modelItem as any).supportedActions as string[])
+          : null;
+        if (actions && actions.length > 0 && !actions.includes('generateContent')) {
+          continue;
+        }
+        supportedSet.add(cleanName);
+      }
+      return supportedSet;
+    })();
+
+    const timeoutPromise = new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error('Gemini models.list timeout')), 4000)
+    );
+
+    const supportedSet = await Promise.race([listPromise, timeoutPromise]);
+    if (supportedSet.size === 0) {
+      const fallbackSummary: GeminiModelVerificationSummary = {
+        status: 'api_unreachable',
+        checkedAtIso: new Date().toISOString(),
+        verifiedModels: [],
+        rejectedModels: Array.from(new Set(deprecatedRejected)),
+      };
+      verificationCache = {
+        cacheKey: keyHash,
+        expiresAtMs: Date.now() + 2 * 60 * 1000,
+        summary: fallbackSummary,
+      };
+      return fallbackSummary;
+    }
+
+    const now = Date.now();
+    const candidates = Array.from(
+      new Set([...configuredChain, DEFAULT_GEMINI_PRIMARY_MODEL, DEFAULT_GEMINI_FALLBACK_MODEL])
+    );
+    const verifiedModels: string[] = [];
+    const rejectedModels = [...deprecatedRejected];
+
+    for (const candidate of candidates) {
+      const exp = runtimeUnsupportedModels.get(candidate) || 0;
+      if (exp > now) {
+        rejectedModels.push(candidate);
+        continue;
+      }
+      if (supportedSet.has(candidate)) {
+        verifiedModels.push(candidate);
+      } else if (configuredChain.includes(candidate)) {
+        rejectedModels.push(candidate);
+      }
+    }
+
+    const status: GeminiModelVerificationSummary['status'] =
+      verifiedModels.length === 0
+        ? 'none_verified'
+        : rejectedModels.length === 0
+          ? 'verified'
+          : 'partial';
+
+    const summary: GeminiModelVerificationSummary = {
+      status,
+      checkedAtIso: new Date().toISOString(),
+      verifiedModels,
+      rejectedModels: Array.from(new Set(rejectedModels)),
+    };
+    verificationCache = {
+      cacheKey: keyHash,
+      expiresAtMs: Date.now() + MODEL_VERIFICATION_TTL_MS,
+      summary,
+    };
+    return summary;
+  } catch {
+    const summary: GeminiModelVerificationSummary = {
+      status: 'api_unreachable',
+      checkedAtIso: new Date().toISOString(),
+      verifiedModels: [],
+      rejectedModels: Array.from(new Set(deprecatedRejected)),
+    };
+    verificationCache = {
+      cacheKey: keyHash,
+      expiresAtMs: Date.now() + 2 * 60 * 1000,
+      summary,
+    };
+    return summary;
+  }
+}
+
+export async function resolveVerifiedGeminiModelChain(): Promise<string[]> {
+  const configured = resolveGeminiModelChain();
+  const verification = await verifyConfiguredGeminiModels();
+  const now = Date.now();
+  const isNotRuntimeBlocked = (m: string) => (runtimeUnsupportedModels.get(m) || 0) <= now;
+
+  if (verification.verifiedModels.length > 0) {
+    const activeVerified = verification.verifiedModels.filter(isNotRuntimeBlocked);
+    if (activeVerified.length > 0) {
+      return activeVerified;
+    }
+  }
+
+  const filtered = configured.filter(isNotRuntimeBlocked);
+  if (filtered.length > 0) {
+    return filtered;
+  }
+  return Array.from(new Set([DEFAULT_GEMINI_PRIMARY_MODEL, DEFAULT_GEMINI_FALLBACK_MODEL]));
+}
+
 export function getEnergyConsultantMonitorSnapshot(): EnergyConsultantMonitorSnapshot {
   const keyInfo = resolveGeminiApiKeyDetails();
+  const modelVerification: GeminiModelVerificationSummary = verificationCache?.summary
+    ? { ...verificationCache.summary }
+    : {
+        status: keyInfo.apiKey ? 'unchecked' : 'missing_key',
+        checkedAtIso: null,
+        verifiedModels: [],
+        rejectedModels: [],
+      };
   return {
     startedAtIso: monitorState.startedAtIso,
     totalRequests: monitorState.totalRequests,
@@ -393,6 +620,7 @@ export function getEnergyConsultantMonitorSnapshot(): EnergyConsultantMonitorSna
     keySource: keyInfo.keySource,
     configuredProvider: (process.env.AI_CONSULTANT_PROVIDER || 'gemini').trim().toLowerCase(),
     plannedModels: [...resolveGeminiModelChain(), resolveGroqModel()],
+    modelVerification,
     errorsByCategory: { ...monitorState.errorsByCategory },
     lastError: monitorState.lastError ? { ...monitorState.lastError } : null,
   };
@@ -609,7 +837,8 @@ export async function askGemini(ctx: ConsultantContext): Promise<EnergyConsultan
   });
 
   const promptContents = buildResultsOnlyPrompt(ctx);
-  const modelPlan: Array<{ model: string; delayBeforeMs: number }> = resolveGeminiModelChain().map(
+  const verifiedModels = await resolveVerifiedGeminiModelChain();
+  const modelPlan: Array<{ model: string; delayBeforeMs: number }> = verifiedModels.map(
     (model, idx) => ({
       model,
       delayBeforeMs: idx === 0 ? 0 : 150,
@@ -667,6 +896,9 @@ export async function askGemini(ctx: ConsultantContext): Promise<EnergyConsultan
       } catch (attemptErr: any) {
         clearTimeout(attemptTimer);
         const classifiedAttempt = classifyProviderError(attemptErr, apiKey);
+        if (classifiedAttempt.category === 'INVALID_MODEL') {
+          markGeminiModelUnsupportedTemporarily(step.model);
+        }
         recordMonitorError(
           classifiedAttempt.category,
           classifiedAttempt.httpStatus,
