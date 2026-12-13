@@ -1,4 +1,6 @@
 import {
+  ComparisonBatteryEntry,
+  ComparisonExtraItem,
   ContractCurrencyCode,
   Product,
   QuotationActivityLog,
@@ -300,38 +302,571 @@ export function sanitizeQuotationNotes(rawNotes: string | undefined): string {
 export const BMS_SELL_PRICE_ILS = 3360;
 export const CABINET_SELL_PRICE_ILS = 7200;
 
+export function parsePanelWattageFromProduct(prod?: Product | null, fallback = 620): number {
+  if (!prod) return fallback;
+  const txt = `${prod.model || ''} ${prod.name || ''} ${prod.specs || ''}`;
+  const match = txt.match(/(\d{3,4})\s*(?:w|wp|واط)/i) || txt.match(/(?:^|\s)([3-9]\d{2})(?:\s|$)/);
+  const parsed = match ? Number(match[1]) : 0;
+  return parsed >= 100 && parsed <= 1500 ? parsed : fallback;
+}
+
+export function parseInverterKwFromProduct(prod?: Product | null, fallback = 10): number {
+  if (!prod) return fallback;
+  const txt = `${prod.model || ''} ${prod.name || ''} ${prod.specs || ''}`;
+  const match =
+    txt.match(/(\d+(?:\.\d+)?)\s*(?:kw|كيلو)/i) ||
+    txt.match(/sun-(\d+(?:\.\d+)?)k/i) ||
+    txt.match(/\b(\d+(?:\.\d+)?)k-/i);
+  const parsed = match ? Number(match[1]) : 0;
+  return parsed > 0 ? parsed : fallback;
+}
+
+export function parseInverterPhaseFromProduct(prod?: Product | null): '1-Phase' | '3-Phase' {
+  if (!prod) return '1-Phase';
+  const txt = `${prod.model || ''} ${prod.name || ''} ${prod.specs || ''}`.toLowerCase();
+  if (/3\s*فاز|3-phase|\b3p\b|lp3|hp3|ثلاثي\s*الطور/.test(txt)) return '3-Phase';
+  const kw = parseInverterKwFromProduct(prod, 0);
+  if (kw >= 20) return '3-Phase';
+  return '1-Phase';
+}
+
+export function parseBatteryCapacityFromProduct(prod?: Product | null, fallback = 5): number {
+  if (!prod) return fallback;
+  const txt = `${prod.model || ''} ${prod.name || ''} ${prod.specs || ''}`.toLowerCase();
+  const match = txt.match(/(\d+(?:\.\d+)?)\s*kwh/i);
+  if (match) {
+    const val = Number(match[1]);
+    if (val > 0) return val;
+  }
+  if (/cabinet|خزانة|lvts-512314|16kwh/i.test(txt)) return 16;
+  if (/xpers.*10|10k\b/i.test(txt)) return 10;
+  return fallback;
+}
+
+export function parseBatteryVoltageTypeFromProduct(
+  prod?: Product | null
+): 'High Voltage' | 'Low Voltage' | 'Storage Cabinet' {
+  if (!prod) return 'Low Voltage';
+  const txt = `${prod.model || ''} ${prod.name || ''} ${prod.specs || ''}`.toLowerCase();
+  if (/cabinet|خزانة|lvts-512314/.test(txt)) return 'Storage Cabinet';
+  if (/high\s*voltage|\bhv\b|bos-g|bosg/.test(txt)) return 'High Voltage';
+  return 'Low Voltage';
+}
+
+export function resolveProductByIdOrName(
+  products: Product[],
+  productId?: string,
+  modelOrName?: string
+): Product | undefined {
+  const pool = products && products.length > 0 ? products : initialProducts;
+  if (productId) {
+    const byId = pool.find((p) => p.id === productId);
+    if (byId) return byId;
+    const fallbackCatalog = initialProducts.find((p) => p.id === productId);
+    if (fallbackCatalog) return fallbackCatalog;
+  }
+  if (modelOrName && modelOrName.trim()) {
+    const needle = modelOrName.trim().toLowerCase();
+    const byMatch = pool.find((p) => {
+      const hay = `${p.brand || ''} ${p.model || ''} ${p.name || ''}`.toLowerCase();
+      return hay.includes(needle) || (p.model && needle.includes(p.model.toLowerCase()));
+    });
+    if (byMatch) return byMatch;
+  }
+  return undefined;
+}
+
+export function resolveLiveProductSellingPrice(
+  products: Product[],
+  productId: string | undefined,
+  fallbackPrice = 0
+): number {
+  const prod = resolveProductByIdOrName(products, productId);
+  if (!prod) return Math.max(0, Number(fallbackPrice) || 0);
+  const price = Number(prod.sellingPrice || prod.costPrice || prod.supplierPrice || 0);
+  return price > 0 ? price : Math.max(0, Number(fallbackPrice) || 0);
+}
+
+export interface PresetBatteryLine {
+  productId?: string;
+  brand?: string;
+  model: string;
+  type: 'High Voltage' | 'Low Voltage' | 'Storage Cabinet';
+  quantity: number;
+  capacityPerBatteryKwh: number;
+  unitPriceIls: number;
+}
+
 export interface ReadyCapacityPreset {
   kw: number;
   label: string;
+  panelProductId?: string;
+  panelBrand?: string;
   panels: number;
   panelW: number;
   panelPrice: number;
+  inverterProductId?: string;
+  inverterBrand?: string;
   inverter: string;
+  inverterQty?: number;
   inverterPrice: number;
   phase: '1-Phase' | '3-Phase';
+  batteryProductId?: string;
+  batteryBrand?: string;
   batteryType: 'High Voltage' | 'Low Voltage' | 'None';
   batteryModel: string;
   batteries: number;
+  batteryCapacityKwh?: number;
   batteryPrice: number;
+  batteryEntries?: PresetBatteryLine[];
   bms: number;
   cabinet: number;
   steel: number;
   breakers: number;
+  cables?: number;
+  installation?: number;
   profit: number;
   total: number;
 }
 
 export const READY_CAPACITY_PRESETS: ReadyCapacityPreset[] = [
-  { kw: 6, label: 'نظام 6kW', panels: 10, panelW: 620, panelPrice: 385, inverter: 'SUN-5K-OG01LP1-EU-AM2 (5kW / 1 فاز)', inverterPrice: 1265, phase: '1-Phase', batteryType: 'Low Voltage', batteryModel: 'Deye SE-F5 PLUS (5kWh)', batteries: 1, batteryPrice: 3480, bms: 0, cabinet: 0, steel: 1600, breakers: 1005, profit: 2000, total: 13200 },
-  { kw: 8, label: 'نظام 8kW', panels: 13, panelW: 620, panelPrice: 385, inverter: 'SUN-8KSG05LP1-EU-SM2 (8kW / 1 فاز)', inverterPrice: 4140, phase: '1-Phase', batteryType: 'Low Voltage', batteryModel: 'Deye SE-F5 PLUS + Pack (10kWh)', batteries: 2, batteryPrice: 3120, bms: 0, cabinet: 0, steel: 2100, breakers: 1215, profit: 2800, total: 21500 },
-  { kw: 10, label: 'نظام 10kW', panels: 16, panelW: 620, panelPrice: 385, inverter: 'SUN-10KSG02LP1-EU-AM3 (10kW / 1 فاز)', inverterPrice: 6900, phase: '1-Phase', batteryType: 'Low Voltage', batteryModel: 'LVTOPSUN LVTS-512314-G4 (16kWh)', batteries: 0, batteryPrice: 2760, bms: 0, cabinet: 1, steel: 2500, breakers: 1440, profit: 2800, total: 27000 },
-  { kw: 16, label: 'نظام 16kW', panels: 26, panelW: 620, panelPrice: 385, inverter: 'SUN-16K-SG01LP1-EU (16kW / 1 فاز)', inverterPrice: 9200, phase: '1-Phase', batteryType: 'Low Voltage', batteryModel: 'LVTOPSUN 16kWh + SE-F5 Pack (21kWh)', batteries: 1, batteryPrice: 2760, bms: 0, cabinet: 1, steel: 3200, breakers: 1630, profit: 3500, total: 37500 },
-  { kw: 20, label: 'نظام 20kW', panels: 32, panelW: 620, panelPrice: 385, inverter: 'SUN-20K-SG05LP3-EU-SM2 (20kW / 3 فاز)', inverterPrice: 10350, phase: '3-Phase', batteryType: 'Low Voltage', batteryModel: 'Deye LV 4×5kWh (20kWh)', batteries: 4, batteryPrice: 2940, bms: 0, cabinet: 0, steel: 4000, breakers: 2070, profit: 4500, total: 45000 },
-  { kw: 25, label: 'نظام 25kW', panels: 40, panelW: 620, panelPrice: 385, inverter: 'SUN-25K-SG01HP3-EU-AM2 HV (3 فاز)', inverterPrice: 9200, phase: '3-Phase', batteryType: 'High Voltage', batteryModel: 'Deye BOS-G Pro (25kWh)', batteries: 5, batteryPrice: 3360, bms: 1, cabinet: 0, steel: 4800, breakers: 2440, profit: 5500, total: 57500 },
-  { kw: 30, label: 'نظام 30kW', panels: 48, panelW: 620, panelPrice: 385, inverter: 'SUN-30K-SG02HP3-EU-AM3 HV (3 فاز)', inverterPrice: 12650, phase: '3-Phase', batteryType: 'High Voltage', batteryModel: 'Deye BOS-G Pro (30kWh)', batteries: 6, batteryPrice: 3360, bms: 1, cabinet: 0, steel: 5600, breakers: 2750, profit: 6500, total: 69500 },
-  { kw: 40, label: 'نظام 40kW', panels: 65, panelW: 620, panelPrice: 385, inverter: 'SUN-50KSG01HP3-EU-BM4 HV (3 فاز)', inverterPrice: 17250, phase: '3-Phase', batteryType: 'High Voltage', batteryModel: 'Deye BOS-G Pro (40kWh)', batteries: 8, batteryPrice: 3360, bms: 1, cabinet: 0, steel: 7000, breakers: 3485, profit: 7500, total: 90500 },
-  { kw: 50, label: 'نظام 50kW', panels: 80, panelW: 620, panelPrice: 385, inverter: 'SUN-50KSG01HP3-EU-BM4 HV (3 فاز)', inverterPrice: 17250, phase: '3-Phase', batteryType: 'High Voltage', batteryModel: 'Deye BOS-G Pro (50kWh)', batteries: 10, batteryPrice: 3360, bms: 1, cabinet: 0, steel: 8400, breakers: 4090, profit: 9500, total: 107000 },
-  { kw: 60, label: 'نظام 60kW', panels: 96, panelW: 620, panelPrice: 385, inverter: '2× SUN-30K-SG02HP3-EU-AM3 HV (3 فاز)', inverterPrice: 25300, phase: '3-Phase', batteryType: 'High Voltage', batteryModel: 'Deye BOS-G Pro (60kWh)', batteries: 12, batteryPrice: 3360, bms: 2, cabinet: 0, steel: 9800, breakers: 4900, profit: 11000, total: 135000 },
+  {
+    kw: 6,
+    label: 'نظام 6kW',
+    panelProductId: 'mts-pan-jinko-620',
+    panelBrand: 'Jinko',
+    panels: 10,
+    panelW: 620,
+    panelPrice: 385,
+    inverterProductId: 'mts-inv-5k',
+    inverterBrand: 'Deye',
+    inverter: 'SUN-5K-OG01LP1-EU-AM2 (5kW / 1 فاز)',
+    inverterQty: 1,
+    inverterPrice: 1265,
+    phase: '1-Phase',
+    batteryProductId: 'mts-bat-lv-sef5plus',
+    batteryBrand: 'Deye',
+    batteryType: 'Low Voltage',
+    batteryModel: 'SE-F5 PLUS (5kWh)',
+    batteries: 1,
+    batteryCapacityKwh: 5,
+    batteryPrice: 3480,
+    batteryEntries: [
+      {
+        productId: 'mts-bat-lv-sef5plus',
+        brand: 'Deye',
+        model: 'SE-F5 PLUS',
+        type: 'Low Voltage',
+        quantity: 1,
+        capacityPerBatteryKwh: 5,
+        unitPriceIls: 3480,
+      },
+    ],
+    bms: 0,
+    cabinet: 0,
+    steel: 1600,
+    breakers: 1005,
+    cables: 0,
+    installation: 0,
+    profit: 2000,
+    total: 13200,
+  },
+  {
+    kw: 8,
+    label: 'نظام 8kW',
+    panelProductId: 'mts-pan-jinko-620',
+    panelBrand: 'Jinko',
+    panels: 13,
+    panelW: 620,
+    panelPrice: 385,
+    inverterProductId: 'mts-inv-8k',
+    inverterBrand: 'Deye',
+    inverter: 'SUN-8KSG05LP1-EU-SM2 (8kW / 1 فاز)',
+    inverterQty: 1,
+    inverterPrice: 4140,
+    phase: '1-Phase',
+    batteryProductId: 'mts-bat-lv-sef5plus',
+    batteryBrand: 'Deye',
+    batteryType: 'Low Voltage',
+    batteryModel: 'SE-F5 PLUS + SE-F5 Pack (2×5kWh)',
+    batteries: 2,
+    batteryCapacityKwh: 5,
+    batteryPrice: 3120,
+    batteryEntries: [
+      {
+        productId: 'mts-bat-lv-sef5plus',
+        brand: 'Deye',
+        model: 'SE-F5 PLUS',
+        type: 'Low Voltage',
+        quantity: 1,
+        capacityPerBatteryKwh: 5,
+        unitPriceIls: 3480,
+      },
+      {
+        productId: 'mts-bat-pack-sef5',
+        brand: 'Deye',
+        model: 'SE-F5 Pack',
+        type: 'Low Voltage',
+        quantity: 1,
+        capacityPerBatteryKwh: 5,
+        unitPriceIls: 2760,
+      },
+    ],
+    bms: 0,
+    cabinet: 0,
+    steel: 2100,
+    breakers: 1215,
+    cables: 0,
+    installation: 0,
+    profit: 2800,
+    total: 21500,
+  },
+  {
+    kw: 10,
+    label: 'نظام 10kW',
+    panelProductId: 'mts-pan-jinko-620',
+    panelBrand: 'Jinko',
+    panels: 16,
+    panelW: 620,
+    panelPrice: 385,
+    inverterProductId: 'mts-inv-10k',
+    inverterBrand: 'Deye',
+    inverter: 'SUN-10KSG02LP1-EU-AM3 (10kW / 1 فاز)',
+    inverterQty: 1,
+    inverterPrice: 6900,
+    phase: '1-Phase',
+    batteryProductId: 'mts-bat-cab-lvtopsun',
+    batteryBrand: 'LVTOPSUN',
+    batteryType: 'Low Voltage',
+    batteryModel: 'LVTS-512314-G4 (16kWh)',
+    batteries: 1,
+    batteryCapacityKwh: 16,
+    batteryPrice: 7200,
+    batteryEntries: [
+      {
+        productId: 'mts-bat-cab-lvtopsun',
+        brand: 'LVTOPSUN',
+        model: 'LVTS-512314-G4',
+        type: 'Storage Cabinet',
+        quantity: 1,
+        capacityPerBatteryKwh: 16,
+        unitPriceIls: 7200,
+      },
+    ],
+    bms: 0,
+    cabinet: 0,
+    steel: 2500,
+    breakers: 1440,
+    cables: 0,
+    installation: 0,
+    profit: 2800,
+    total: 27000,
+  },
+  {
+    kw: 16,
+    label: 'نظام 16kW',
+    panelProductId: 'mts-pan-jinko-620',
+    panelBrand: 'Jinko',
+    panels: 26,
+    panelW: 620,
+    panelPrice: 385,
+    inverterProductId: 'mts-inv-16k-1p',
+    inverterBrand: 'Deye',
+    inverter: 'SUN-16K-SG01LP1-EU (16kW / 1 فاز)',
+    inverterQty: 1,
+    inverterPrice: 9200,
+    phase: '1-Phase',
+    batteryProductId: 'mts-bat-cab-lvtopsun',
+    batteryBrand: 'LVTOPSUN + Deye',
+    batteryType: 'Low Voltage',
+    batteryModel: 'LVTS-512314-G4 (16kWh) + SE-F5 Pack (5kWh)',
+    batteries: 2,
+    batteryCapacityKwh: 10.5,
+    batteryPrice: 4980,
+    batteryEntries: [
+      {
+        productId: 'mts-bat-cab-lvtopsun',
+        brand: 'LVTOPSUN',
+        model: 'LVTS-512314-G4',
+        type: 'Storage Cabinet',
+        quantity: 1,
+        capacityPerBatteryKwh: 16,
+        unitPriceIls: 7200,
+      },
+      {
+        productId: 'mts-bat-pack-sef5',
+        brand: 'Deye',
+        model: 'SE-F5 Pack',
+        type: 'Low Voltage',
+        quantity: 1,
+        capacityPerBatteryKwh: 5,
+        unitPriceIls: 2760,
+      },
+    ],
+    bms: 0,
+    cabinet: 0,
+    steel: 3200,
+    breakers: 1630,
+    cables: 0,
+    installation: 0,
+    profit: 3500,
+    total: 37500,
+  },
+  {
+    kw: 20,
+    label: 'نظام 20kW',
+    panelProductId: 'mts-pan-jinko-620',
+    panelBrand: 'Jinko',
+    panels: 32,
+    panelW: 620,
+    panelPrice: 385,
+    inverterProductId: 'mts-inv-20k-3p',
+    inverterBrand: 'Deye',
+    inverter: 'SUN-20K-SG05LP3-EU-SM2 (20kW / 3 فاز)',
+    inverterQty: 1,
+    inverterPrice: 10350,
+    phase: '3-Phase',
+    batteryProductId: 'mts-bat-pack-sef5',
+    batteryBrand: 'Deye',
+    batteryType: 'Low Voltage',
+    batteryModel: 'SE-F5 PLUS + 3× SE-F5 Pack (4×5kWh)',
+    batteries: 4,
+    batteryCapacityKwh: 5,
+    batteryPrice: 2940,
+    batteryEntries: [
+      {
+        productId: 'mts-bat-lv-sef5plus',
+        brand: 'Deye',
+        model: 'SE-F5 PLUS',
+        type: 'Low Voltage',
+        quantity: 1,
+        capacityPerBatteryKwh: 5,
+        unitPriceIls: 3480,
+      },
+      {
+        productId: 'mts-bat-pack-sef5',
+        brand: 'Deye',
+        model: 'SE-F5 Pack',
+        type: 'Low Voltage',
+        quantity: 3,
+        capacityPerBatteryKwh: 5,
+        unitPriceIls: 2760,
+      },
+    ],
+    bms: 0,
+    cabinet: 0,
+    steel: 4000,
+    breakers: 2070,
+    cables: 0,
+    installation: 0,
+    profit: 4500,
+    total: 45000,
+  },
+  {
+    kw: 25,
+    label: 'نظام 25kW',
+    panelProductId: 'mts-pan-jinko-620',
+    panelBrand: 'Jinko',
+    panels: 40,
+    panelW: 620,
+    panelPrice: 385,
+    inverterProductId: 'mts-inv-25k-hv',
+    inverterBrand: 'Deye',
+    inverter: 'SUN-25K-SG01HP3-EU-AM2 HV (3 فاز)',
+    inverterQty: 1,
+    inverterPrice: 9200,
+    phase: '3-Phase',
+    batteryProductId: 'mts-bat-hv-bosgpro',
+    batteryBrand: 'Deye',
+    batteryType: 'High Voltage',
+    batteryModel: 'BOS-G Pro (5kWh)',
+    batteries: 5,
+    batteryCapacityKwh: 5,
+    batteryPrice: 3360,
+    batteryEntries: [
+      {
+        productId: 'mts-bat-hv-bosgpro',
+        brand: 'Deye',
+        model: 'BOS-G Pro',
+        type: 'High Voltage',
+        quantity: 5,
+        capacityPerBatteryKwh: 5,
+        unitPriceIls: 3360,
+      },
+    ],
+    bms: 1,
+    cabinet: 0,
+    steel: 4800,
+    breakers: 2440,
+    cables: 0,
+    installation: 0,
+    profit: 5500,
+    total: 57500,
+  },
+  {
+    kw: 30,
+    label: 'نظام 30kW',
+    panelProductId: 'mts-pan-jinko-620',
+    panelBrand: 'Jinko',
+    panels: 48,
+    panelW: 620,
+    panelPrice: 385,
+    inverterProductId: 'mts-inv-30k-hv',
+    inverterBrand: 'Deye',
+    inverter: 'SUN-30K-SG02HP3-EU-AM3 HV (3 فاز)',
+    inverterQty: 1,
+    inverterPrice: 12650,
+    phase: '3-Phase',
+    batteryProductId: 'mts-bat-hv-bosgpro',
+    batteryBrand: 'Deye',
+    batteryType: 'High Voltage',
+    batteryModel: 'BOS-G Pro (5kWh)',
+    batteries: 6,
+    batteryCapacityKwh: 5,
+    batteryPrice: 3360,
+    batteryEntries: [
+      {
+        productId: 'mts-bat-hv-bosgpro',
+        brand: 'Deye',
+        model: 'BOS-G Pro',
+        type: 'High Voltage',
+        quantity: 6,
+        capacityPerBatteryKwh: 5,
+        unitPriceIls: 3360,
+      },
+    ],
+    bms: 1,
+    cabinet: 0,
+    steel: 5600,
+    breakers: 2750,
+    cables: 0,
+    installation: 0,
+    profit: 6500,
+    total: 69500,
+  },
+  {
+    kw: 40,
+    label: 'نظام 40kW',
+    panelProductId: 'mts-pan-jinko-620',
+    panelBrand: 'Jinko',
+    panels: 65,
+    panelW: 620,
+    panelPrice: 385,
+    inverterProductId: 'mts-inv-50k-hv',
+    inverterBrand: 'Deye',
+    inverter: 'SUN-50KSG01HP3-EU-BM4 HV (3 فاز)',
+    inverterQty: 1,
+    inverterPrice: 17250,
+    phase: '3-Phase',
+    batteryProductId: 'mts-bat-hv-bosgpro',
+    batteryBrand: 'Deye',
+    batteryType: 'High Voltage',
+    batteryModel: 'BOS-G Pro (5kWh)',
+    batteries: 8,
+    batteryCapacityKwh: 5,
+    batteryPrice: 3360,
+    batteryEntries: [
+      {
+        productId: 'mts-bat-hv-bosgpro',
+        brand: 'Deye',
+        model: 'BOS-G Pro',
+        type: 'High Voltage',
+        quantity: 8,
+        capacityPerBatteryKwh: 5,
+        unitPriceIls: 3360,
+      },
+    ],
+    bms: 1,
+    cabinet: 0,
+    steel: 7000,
+    breakers: 3485,
+    cables: 0,
+    installation: 0,
+    profit: 7500,
+    total: 90500,
+  },
+  {
+    kw: 50,
+    label: 'نظام 50kW',
+    panelProductId: 'mts-pan-jinko-620',
+    panelBrand: 'Jinko',
+    panels: 80,
+    panelW: 620,
+    panelPrice: 385,
+    inverterProductId: 'mts-inv-50k-hv',
+    inverterBrand: 'Deye',
+    inverter: 'SUN-50KSG01HP3-EU-BM4 HV (3 فاز)',
+    inverterQty: 1,
+    inverterPrice: 17250,
+    phase: '3-Phase',
+    batteryProductId: 'mts-bat-hv-bosgpro',
+    batteryBrand: 'Deye',
+    batteryType: 'High Voltage',
+    batteryModel: 'BOS-G Pro (5kWh)',
+    batteries: 10,
+    batteryCapacityKwh: 5,
+    batteryPrice: 3360,
+    batteryEntries: [
+      {
+        productId: 'mts-bat-hv-bosgpro',
+        brand: 'Deye',
+        model: 'BOS-G Pro',
+        type: 'High Voltage',
+        quantity: 10,
+        capacityPerBatteryKwh: 5,
+        unitPriceIls: 3360,
+      },
+    ],
+    bms: 1,
+    cabinet: 0,
+    steel: 8400,
+    breakers: 4090,
+    cables: 0,
+    installation: 0,
+    profit: 9500,
+    total: 107000,
+  },
+  {
+    kw: 60,
+    label: 'نظام 60kW',
+    panelProductId: 'mts-pan-jinko-620',
+    panelBrand: 'Jinko',
+    panels: 96,
+    panelW: 620,
+    panelPrice: 385,
+    inverterProductId: 'mts-inv-30k-hv',
+    inverterBrand: 'Deye',
+    inverter: '2× SUN-30K-SG02HP3-EU-AM3 HV (3 فاز)',
+    inverterQty: 2,
+    inverterPrice: 12650,
+    phase: '3-Phase',
+    batteryProductId: 'mts-bat-hv-bosgpro',
+    batteryBrand: 'Deye',
+    batteryType: 'High Voltage',
+    batteryModel: 'BOS-G Pro (5kWh)',
+    batteries: 12,
+    batteryCapacityKwh: 5,
+    batteryPrice: 3360,
+    batteryEntries: [
+      {
+        productId: 'mts-bat-hv-bosgpro',
+        brand: 'Deye',
+        model: 'BOS-G Pro',
+        type: 'High Voltage',
+        quantity: 12,
+        capacityPerBatteryKwh: 5,
+        unitPriceIls: 3360,
+      },
+    ],
+    bms: 2,
+    cabinet: 0,
+    steel: 9800,
+    breakers: 4900,
+    cables: 0,
+    installation: 0,
+    profit: 11000,
+    total: 135000,
+  },
 ];
 
 export const LEGACY_SERVICE_ITEM_IDS = new Set([
@@ -627,7 +1162,8 @@ export function buildAutoProjectTitle(params: {
   if (params.isComparisonOffer && params.comparisonOffers && params.comparisonOffers.length > 0) {
     const parts = params.comparisonOffers.slice(0, 4).map((o) => {
       const cap = o.capacityKw > 0 ? `${o.capacityKw}kW` : '';
-      const stor = o.batteryKwh > 0 ? `${o.batteryKwh}kWh` : 'بدون تخزين';
+      const bm = normalizeOfferBatteries(o);
+      const stor = bm.totalKwh > 0 ? bm.qtyCapTextAr : 'بدون تخزين';
       return cap ? `${cap} (${stor})` : stor;
     });
     const extra = params.comparisonOffers.length > 4 ? ` +${params.comparisonOffers.length - 4}` : '';
@@ -698,6 +1234,8 @@ export function resolveQuotationFinancials(
   const overheadFromPricing = roundMoney(
     Math.max(0, Number(pr?.steelAndInstallation) || 0) +
       Math.max(0, Number(pr?.breakersAndAccessories) || 0) +
+      Math.max(0, Number(pr?.cablesCost) || 0) +
+      Math.max(0, Number(pr?.installationAndLaborCost) || 0) +
       Math.max(0, Number(pr?.extraCosts) || 0)
   );
   const combinedOverhead = roundMoney(overheadFromPricing + extraChargesTotal);
@@ -786,13 +1324,24 @@ export function computePricingFromBreakdown(
   const materials = Math.max(0, Number(pricing.materials) || 0);
   const steelAndInstallation = Math.max(0, Number(pricing.steelAndInstallation) || 0);
   const breakersAndAccessories = Math.max(0, Number(pricing.breakersAndAccessories) || 0);
+  const cablesCost = Math.max(0, Number(pricing.cablesCost) || 0);
+  const installationAndLaborCost = Math.max(0, Number(pricing.installationAndLaborCost) || 0);
   const extraCosts = Math.max(0, Number(pricing.extraCosts) || 0);
   const profit = Math.max(0, Number(pricing.profit) || 0);
-  const totalPrice = materials + steelAndInstallation + breakersAndAccessories + extraCosts + profit;
+  const totalPrice =
+    materials +
+    steelAndInstallation +
+    breakersAndAccessories +
+    cablesCost +
+    installationAndLaborCost +
+    extraCosts +
+    profit;
   return {
     materials,
     steelAndInstallation,
     breakersAndAccessories,
+    ...(cablesCost > 0 ? { cablesCost } : {}),
+    ...(installationAndLaborCost > 0 ? { installationAndLaborCost } : {}),
     extraCosts,
     profit,
     totalPrice,
@@ -830,13 +1379,17 @@ export function calculateProjectCost(params: {
   products: Product[];
   steelCost?: number;
   protectionCost?: number;
+  cablesCost?: number;
+  installationCost?: number;
   extraCost?: number;
 }): number {
   const materialsCost = calculateMaterialCost(params.items, params.products);
   const steel = Math.max(0, Number(params.steelCost) || 0);
   const protection = Math.max(0, Number(params.protectionCost) || 0);
+  const cables = Math.max(0, Number(params.cablesCost) || 0);
+  const installation = Math.max(0, Number(params.installationCost) || 0);
   const extra = Math.max(0, Number(params.extraCost) || 0);
-  return Math.round(materialsCost + steel + protection + extra);
+  return Math.round(materialsCost + steel + protection + cables + installation + extra);
 }
 
 export function calculateProfit(finalPrice: number, projectCost: number): number {
@@ -874,6 +1427,523 @@ export function estimateMonthlyKwhFromPanels(
   return Math.round(arrayKwp * MONTHLY_KWH_PER_KWP);
 }
 
+// =========================================================================
+// UNIFIED BATTERY BREAKDOWN & DYNAMIC COMPARISON ENGINE
+// =========================================================================
+
+export interface NormalizedOfferBatterySummary {
+  entries: ComparisonBatteryEntry[];
+  totalUnits: number;
+  totalKwh: number;
+  primaryBrand: string;
+  primaryModel: string;
+  primaryUnitKwh: number;
+  isMultiModel: boolean;
+  summaryTextAr: string;
+  summaryTextEn: string;
+  qtyCapTextAr: string;
+  qtyCapTextEn: string;
+}
+
+export function normalizeOfferBatteries(
+  offer: Partial<
+    Pick<
+      QuotationComparisonOffer,
+      | 'systemType'
+      | 'batteryType'
+      | 'batteryProductId'
+      | 'batteryBrand'
+      | 'batteryModel'
+      | 'batteryQuantity'
+      | 'batteryCapacityKwh'
+      | 'batteryUnitPriceIls'
+      | 'batteries'
+      | 'batteryKwh'
+      | 'batterySummary'
+      | 'cabinetCount'
+      | 'cabinetUnitPriceIls'
+    >
+  >
+): NormalizedOfferBatterySummary {
+  const isNoStorage = offer.batteryType === 'None' && !offer.batteries?.length && !(Number(offer.batteryKwh) > 0) && !(Number(offer.batteryQuantity) > 0);
+  let entries: ComparisonBatteryEntry[] = [];
+
+  if (!isNoStorage) {
+    if (Array.isArray(offer.batteries) && offer.batteries.length > 0) {
+      entries = offer.batteries
+        .map((b, i) => ({
+          id: b.id || `bat-${i + 1}`,
+          productId: b.productId,
+          brand: b.brand || 'Deye',
+          model: b.model || 'بطارية ليثيوم',
+          type: b.type || (offer.batteryType === 'High Voltage' ? 'High Voltage' : 'Low Voltage'),
+          quantity: Math.max(0, Number(b.quantity) || 0),
+          capacityPerBatteryKwh: Math.max(0, Number(b.capacityPerBatteryKwh) || 0),
+          unitPriceIls: Math.max(0, Number(b.unitPriceIls) || 0),
+        }))
+        .filter((b) => b.quantity > 0);
+    } else if ((Number(offer.batteryQuantity) || 0) > 0 && (Number(offer.batteryCapacityKwh) || 0) > 0) {
+      entries = [
+        {
+          id: 'bat-1',
+          productId: offer.batteryProductId,
+          brand: offer.batteryBrand || (/lvtopsun/i.test(offer.batteryModel || offer.batterySummary || '') ? 'LVTOPSUN' : 'Deye'),
+          model: offer.batteryModel || offer.batterySummary || 'بطارية تخزين ليثيوم',
+          type: offer.batteryType === 'High Voltage' ? 'High Voltage' : 'Low Voltage',
+          quantity: Math.max(0, Number(offer.batteryQuantity) || 0),
+          capacityPerBatteryKwh: Math.max(0, Number(offer.batteryCapacityKwh) || 5),
+          unitPriceIls: Math.max(0, Number(offer.batteryUnitPriceIls) || 0),
+        },
+      ];
+    } else if ((Number(offer.cabinetCount) || 0) > 0 && !(Number(offer.batteryQuantity) > 0)) {
+      const cabQty = Math.max(1, Number(offer.cabinetCount) || 1);
+      entries = [
+        {
+          id: 'bat-cab-1',
+          productId: offer.batteryProductId || 'mts-bat-cab-lvtopsun',
+          brand: 'LVTOPSUN',
+          model: 'LVTS-512314-G4',
+          type: 'Storage Cabinet',
+          quantity: cabQty,
+          capacityPerBatteryKwh: 16,
+          unitPriceIls: Math.max(0, Number(offer.cabinetUnitPriceIls) || CABINET_SELL_PRICE_ILS),
+        },
+      ];
+    } else if ((Number(offer.batteryKwh) || 0) > 0) {
+      const totalKwhVal = Math.max(0, Number(offer.batteryKwh) || 0);
+      const rawHint = `${offer.batteryBrand || ''} ${offer.batteryModel || ''} ${offer.batterySummary || ''}`;
+      let unitCap = 5;
+      if (/lvtopsun|lvts|16\s*kwh/i.test(rawHint) && totalKwhVal % 16 === 0) {
+        unitCap = 16;
+      } else if (/xpers|10\s*kwh/i.test(rawHint) && totalKwhVal % 10 === 0) {
+        unitCap = 10;
+      } else if (totalKwhVal % 5 !== 0) {
+        unitCap = totalKwhVal;
+      }
+      const qty = Math.max(1, Number((totalKwhVal / unitCap).toFixed(2)));
+      entries = [
+        {
+          id: 'bat-legacy-1',
+          productId: offer.batteryProductId,
+          brand: offer.batteryBrand || (/lvtopsun/i.test(rawHint) ? 'LVTOPSUN' : 'Deye'),
+          model: offer.batteryModel || offer.batterySummary || `ليثيوم ${unitCap}kWh`,
+          type: offer.batteryType === 'High Voltage' ? 'High Voltage' : unitCap === 16 ? 'Storage Cabinet' : 'Low Voltage',
+          quantity: qty,
+          capacityPerBatteryKwh: unitCap,
+          unitPriceIls: Math.max(0, Number(offer.batteryUnitPriceIls) || 0),
+        },
+      ];
+    }
+  }
+
+  const totalUnits = roundMoney(entries.reduce((s, b) => s + b.quantity, 0));
+  const totalKwh = Number(
+    entries.reduce((s, b) => s + b.quantity * b.capacityPerBatteryKwh, 0).toFixed(1)
+  );
+  const first = entries[0];
+  const primaryBrand = first?.brand || offer.batteryBrand || '';
+  const primaryModel = first
+    ? [first.brand, first.model].filter(Boolean).join(' ').trim()
+    : offer.batteryModel || '';
+  const primaryUnitKwh = first ? first.capacityPerBatteryKwh : Number(offer.batteryCapacityKwh) || 0;
+  const isMultiModel = entries.length > 1;
+
+  if (entries.length === 0 || totalKwh <= 0) {
+    return {
+      entries: [],
+      totalUnits: 0,
+      totalKwh: 0,
+      primaryBrand: '',
+      primaryModel: '',
+      primaryUnitKwh: 0,
+      isMultiModel: false,
+      summaryTextAr: 'بدون بطاريات',
+      summaryTextEn: 'No Batteries',
+      qtyCapTextAr: '0 بطارية · 0 kWh',
+      qtyCapTextEn: '0 Batteries · 0 kWh',
+    };
+  }
+
+  const linePartsAr = entries.map(
+    (b) => `${b.quantity} × ${b.capacityPerBatteryKwh} kWh (${[b.brand, b.model].filter(Boolean).join(' ')})`
+  );
+  const linePartsEn = entries.map(
+    (b) => `${b.quantity} × ${b.capacityPerBatteryKwh} kWh (${[b.brand, b.model].filter(Boolean).join(' ')})`
+  );
+
+  const qtyCapTextAr =
+    entries.length === 1
+      ? `${first.quantity} ${first.quantity === 1 ? 'بطارية' : 'بطاريات'} × ${first.capacityPerBatteryKwh} kWh = ${totalKwh} kWh`
+      : `${entries.map((b) => `${b.quantity}×${b.capacityPerBatteryKwh}kWh`).join(' + ')} = ${totalKwh} kWh (${totalUnits} وحدات)`;
+  const qtyCapTextEn =
+    entries.length === 1
+      ? `${first.quantity} ${first.quantity === 1 ? 'Battery' : 'Batteries'} × ${first.capacityPerBatteryKwh} kWh = ${totalKwh} kWh`
+      : `${entries.map((b) => `${b.quantity}×${b.capacityPerBatteryKwh}kWh`).join(' + ')} = ${totalKwh} kWh (${totalUnits} units)`;
+
+  return {
+    entries,
+    totalUnits,
+    totalKwh,
+    primaryBrand,
+    primaryModel,
+    primaryUnitKwh,
+    isMultiModel,
+    summaryTextAr: linePartsAr.join(' + '),
+    summaryTextEn: linePartsEn.join(' + '),
+    qtyCapTextAr,
+    qtyCapTextEn,
+  };
+}
+
+export interface RecalculateSolarOptionHints {
+  editedField?: 'components' | 'discount' | 'profit' | 'finalPrice';
+  targetFinalPriceIls?: number;
+  targetProfitAmountIls?: number;
+  targetDiscountIls?: number;
+  refreshProductPricesFromInventory?: boolean;
+  kwhTariffIls?: number;
+}
+
+export function cloneSolarOffer(
+  source: QuotationComparisonOffer,
+  overrides: Partial<QuotationComparisonOffer> = {}
+): QuotationComparisonOffer {
+  return {
+    ...source,
+    batteries: source.batteries ? source.batteries.map((b) => ({ ...b })) : undefined,
+    customExtraItems: source.customExtraItems
+      ? source.customExtraItems.map((it) => ({ ...it }))
+      : undefined,
+    systemBenefits: source.systemBenefits ? [...source.systemBenefits] : undefined,
+    ...overrides,
+  };
+}
+
+export function recalculateSolarOption(
+  rawOffer: QuotationComparisonOffer,
+  products: Product[] = [],
+  hints: RecalculateSolarOptionHints = {}
+): QuotationComparisonOffer {
+  const offer = cloneSolarOffer(rawOffer);
+  const tariff =
+    typeof hints.kwhTariffIls === 'number' && hints.kwhTariffIls > 0
+      ? hints.kwhTariffIls
+      : DEFAULT_KWH_TARIFF_ILS;
+
+  // 1. Refresh or resolve panel unit pricing & array kWp
+  const panelCount = Math.max(0, Number(offer.panelCount) || 0);
+  let panelPowerW = Math.max(100, Number(offer.panelPowerW) || 620);
+  let panelUnitPriceIls = Math.max(0, Number(offer.panelUnitPriceIls) || 0);
+  if (offer.panelProductId) {
+    const panelProd = resolveProductByIdOrName(products, offer.panelProductId);
+    if (panelProd) {
+      if (hints.refreshProductPricesFromInventory || panelUnitPriceIls <= 0) {
+        panelUnitPriceIls = resolveLiveProductSellingPrice(products, offer.panelProductId, panelUnitPriceIls);
+      }
+      if (!offer.panelPowerW) {
+        panelPowerW = parsePanelWattageFromProduct(panelProd, panelPowerW);
+      }
+    }
+  }
+  const capacityKw = computeSolarArrayKwp(panelCount, panelPowerW, offer.capacityKw);
+
+  // 2. Inverter quantity & unit price
+  const inverterQty = Math.max(0, Number(offer.inverterQty ?? (offer.inverterLabel ? 1 : 0)) || 0);
+  let inverterUnitPriceIls = Math.max(0, Number(offer.inverterUnitPriceIls) || 0);
+  if (offer.inverterProductId && (hints.refreshProductPricesFromInventory || inverterUnitPriceIls <= 0)) {
+    inverterUnitPriceIls = resolveLiveProductSellingPrice(products, offer.inverterProductId, inverterUnitPriceIls);
+  }
+
+  // 3. Multi-battery entries normalization & live price sync
+  let normalizedBat = normalizeOfferBatteries(offer);
+  let batteryEntries: ComparisonBatteryEntry[] = normalizedBat.entries.map((entry) => {
+    let unitPrice = Math.max(0, Number(entry.unitPriceIls) || 0);
+    if (entry.productId && (hints.refreshProductPricesFromInventory || unitPrice <= 0)) {
+      unitPrice = resolveLiveProductSellingPrice(products, entry.productId, unitPrice);
+    }
+    return {
+      ...entry,
+      unitPriceIls: unitPrice,
+    };
+  });
+
+  if (offer.batteryType === 'None') {
+    batteryEntries = [];
+  }
+
+  const totalBatteryUnits = roundMoney(batteryEntries.reduce((s, b) => s + b.quantity, 0));
+  const totalBatteryKwh = Number(
+    batteryEntries.reduce((s, b) => s + b.quantity * b.capacityPerBatteryKwh, 0).toFixed(1)
+  );
+  const primaryBattery = batteryEntries[0];
+
+  // Recompute summary strings from updated batteryEntries
+  const batMeta = normalizeOfferBatteries({
+    ...offer,
+    batteries: batteryEntries,
+    batteryQuantity: primaryBattery?.quantity || 0,
+    batteryCapacityKwh: primaryBattery?.capacityPerBatteryKwh || 0,
+    batteryKwh: totalBatteryKwh,
+  });
+
+  // 4. BMS & custom extra items
+  const bmsCount = Math.max(0, Number(offer.bmsCount) || 0);
+  const bmsUnitPriceIls = Math.max(
+    0,
+    Number(offer.bmsUnitPriceIls ?? (bmsCount > 0 ? resolveLiveProductSellingPrice(products, 'mts-bat-bms-hv', BMS_SELL_PRICE_ILS) : 0)) || 0
+  );
+  // Avoid double counting cabinet if storage cabinet is already inside batteryEntries
+  const hasCabinetInsideBatteries = batteryEntries.some(
+    (b) => b.type === 'Storage Cabinet' || b.productId === 'mts-bat-cab-lvtopsun'
+  );
+  const cabinetCount = hasCabinetInsideBatteries ? 0 : Math.max(0, Number(offer.cabinetCount) || 0);
+  const cabinetUnitPriceIls = Math.max(
+    0,
+    Number(offer.cabinetUnitPriceIls ?? (cabinetCount > 0 ? resolveLiveProductSellingPrice(products, 'mts-bat-cab-lvtopsun', CABINET_SELL_PRICE_ILS) : 0)) || 0
+  );
+
+  const customExtraItems: ComparisonExtraItem[] = (offer.customExtraItems || []).map((item) => {
+    let unitPrice = Math.max(0, Number(item.unitPriceIls) || 0);
+    if (item.productId && (hints.refreshProductPricesFromInventory || unitPrice <= 0)) {
+      unitPrice = resolveLiveProductSellingPrice(products, item.productId, unitPrice);
+    }
+    return {
+      ...item,
+      quantity: Math.max(0, Number(item.quantity) || 0),
+      unitPriceIls: unitPrice,
+    };
+  });
+
+  const panelsCost = panelCount * panelUnitPriceIls;
+  const inverterCost = inverterQty * inverterUnitPriceIls;
+  const batteriesCost = batteryEntries.reduce(
+    (s, b) => s + Math.max(0, b.quantity) * Math.max(0, b.unitPriceIls),
+    0
+  );
+  const bmsCost = bmsCount * bmsUnitPriceIls;
+  const cabinetCost = cabinetCount * cabinetUnitPriceIls;
+  const extraItemsCost = customExtraItems.reduce(
+    (s, it) => s + Math.max(0, it.quantity) * Math.max(0, it.unitPriceIls),
+    0
+  );
+
+  const hasComponentPricing =
+    panelsCost > 0 ||
+    inverterCost > 0 ||
+    batteriesCost > 0 ||
+    bmsCost > 0 ||
+    cabinetCost > 0 ||
+    extraItemsCost > 0;
+
+  const ironAndMountingCostIls = Math.max(0, Number(offer.ironAndMountingCostIls) || 0);
+  const breakersAndAccessoriesCostIls = Math.max(0, Number(offer.breakersAndAccessoriesCostIls) || 0);
+  const cablesCostIls = Math.max(0, Number(offer.cablesCostIls) || 0);
+  const installationAndLaborCostIls = Math.max(0, Number(offer.installationAndLaborCostIls) || 0);
+  const additionalCostsIls = Math.max(0, Number(offer.additionalCostsIls) || 0);
+
+  const materialsCostIls = hasComponentPricing
+    ? Math.round(panelsCost + inverterCost + batteriesCost + bmsCost + cabinetCost + extraItemsCost)
+    : Math.max(0, Number(offer.materialsCostIls) || 0);
+
+  const totalSystemCostIls = Math.round(
+    materialsCostIls +
+      ironAndMountingCostIls +
+      breakersAndAccessoriesCostIls +
+      cablesCostIls +
+      installationAndLaborCostIls +
+      additionalCostsIls
+  );
+
+  // 5. Financial synchronization (10 synchronized metrics)
+  const prevTotalCost = Number(offer.totalSystemCostIls);
+  const prevBeforeDiscount = Number(offer.beforeDiscountPriceIls);
+  const prevFinal = Math.max(0, Number(offer.finalPriceIls) || 0);
+  const prevDiscount = Math.max(0, Number(offer.discountIls) || 0);
+
+  let discountIls =
+    typeof hints.targetDiscountIls === 'number'
+      ? Math.max(0, Math.round(hints.targetDiscountIls))
+      : prevDiscount;
+  let beforeDiscountPriceIls = Number.isFinite(prevBeforeDiscount) && prevBeforeDiscount > 0
+    ? prevBeforeDiscount
+    : prevFinal + prevDiscount;
+  let finalPriceIls = prevFinal;
+
+  if (hints.editedField === 'finalPrice' && typeof hints.targetFinalPriceIls === 'number') {
+    finalPriceIls = Math.max(0, Math.round(hints.targetFinalPriceIls));
+    beforeDiscountPriceIls = finalPriceIls + discountIls;
+  } else if (hints.editedField === 'profit' && typeof hints.targetProfitAmountIls === 'number') {
+    const targetProfit = Math.round(hints.targetProfitAmountIls);
+    finalPriceIls = Math.max(0, totalSystemCostIls + targetProfit);
+    beforeDiscountPriceIls = finalPriceIls + discountIls;
+  } else if (hints.editedField === 'discount') {
+    const baseGross = Math.max(0, beforeDiscountPriceIls);
+    discountIls = Math.min(baseGross, discountIls);
+    finalPriceIls = Math.max(0, Math.round(baseGross - discountIls));
+  } else {
+    // Component, quantity, or overhead cost edit -> preserve gross profit margin over cost!
+    if (totalSystemCostIls > 0) {
+      const preservedGrossProfit =
+        Number.isFinite(prevTotalCost) && prevTotalCost > 0 && beforeDiscountPriceIls > 0
+          ? Math.max(0, Math.round(beforeDiscountPriceIls - prevTotalCost))
+          : Math.max(0, Number(offer.profitAmountIls) || 0);
+      beforeDiscountPriceIls = Math.round(totalSystemCostIls + preservedGrossProfit);
+      discountIls = Math.min(beforeDiscountPriceIls, discountIls);
+      finalPriceIls = Math.max(0, Math.round(beforeDiscountPriceIls - discountIls));
+    } else {
+      // Pure legacy offer with no cost breakdown yet
+      beforeDiscountPriceIls = Math.max(0, beforeDiscountPriceIls);
+      finalPriceIls = Math.max(0, Math.round(beforeDiscountPriceIls - discountIls));
+    }
+  }
+
+  const profitAmountIls = Math.round(finalPriceIls - totalSystemCostIls);
+  const profitPercentage =
+    finalPriceIls > 0 ? Number(((profitAmountIls / finalPriceIls) * 100).toFixed(1)) : 0;
+  const pricePerKwhIls =
+    totalBatteryKwh > 0 ? Number((finalPriceIls / totalBatteryKwh).toFixed(1)) : 0;
+
+  const expectedMonthlyKwh = estimateMonthlyKwhFromPanels(panelCount, panelPowerW, capacityKw);
+  const expectedMonthlySavingsIls = Math.round(expectedMonthlyKwh * tariff);
+
+  return {
+    ...offer,
+    capacityKw,
+    panelCount,
+    panelPowerW,
+    panelUnitPriceIls,
+    inverterQty,
+    inverterUnitPriceIls,
+    batteryType:
+      offer.batteryType === 'None'
+        ? 'None'
+        : batteryEntries.some((b) => b.type === 'High Voltage')
+          ? 'High Voltage'
+          : batteryEntries.length > 0
+            ? 'Low Voltage'
+            : offer.batteryType || 'None',
+    batteryProductId: primaryBattery?.productId ?? offer.batteryProductId,
+    batteryBrand: primaryBattery?.brand ?? offer.batteryBrand,
+    batteryModel: primaryBattery
+      ? [primaryBattery.brand, primaryBattery.model].filter(Boolean).join(' ').trim()
+      : offer.batteryModel,
+    batteryQuantity: totalBatteryUnits,
+    batteryCapacityKwh: primaryBattery ? primaryBattery.capacityPerBatteryKwh : 0,
+    batteryUnitPriceIls: primaryBattery ? primaryBattery.unitPriceIls : 0,
+    batteries: batteryEntries,
+    batterySummary: batMeta.summaryTextAr,
+    batteryKwh: totalBatteryKwh,
+    bmsCount,
+    bmsUnitPriceIls,
+    cabinetCount: hasCabinetInsideBatteries ? 0 : cabinetCount,
+    cabinetUnitPriceIls,
+    customExtraItems,
+    materialsCostIls,
+    ironAndMountingCostIls,
+    breakersAndAccessoriesCostIls,
+    cablesCostIls,
+    installationAndLaborCostIls,
+    additionalCostsIls,
+    totalSystemCostIls,
+    profitAmountIls,
+    profitPercentage,
+    pricePerKwhIls,
+    expectedMonthlyKwh,
+    expectedMonthlySavingsIls,
+    beforeDiscountPriceIls: discountIls > 0 ? beforeDiscountPriceIls : undefined,
+    discountIls,
+    finalPriceIls,
+  };
+}
+
+export function createOfferFromPreset(
+  preset: ReadyCapacityPreset,
+  indexNum: number,
+  products: Product[] = [],
+  kwhTariffIls = DEFAULT_KWH_TARIFF_ILS
+): QuotationComparisonOffer {
+  const panelProd = resolveProductByIdOrName(products, preset.panelProductId);
+  const invProd = resolveProductByIdOrName(products, preset.inverterProductId);
+  const panelPrice = resolveLiveProductSellingPrice(products, preset.panelProductId, preset.panelPrice);
+  const panelW = panelProd ? parsePanelWattageFromProduct(panelProd, preset.panelW) : preset.panelW;
+  const invPrice = resolveLiveProductSellingPrice(products, preset.inverterProductId, preset.inverterPrice);
+  const bmsPrice = resolveLiveProductSellingPrice(products, 'mts-bat-bms-hv', BMS_SELL_PRICE_ILS);
+
+  const batteryEntries: ComparisonBatteryEntry[] = (preset.batteryEntries || []).map((b, idx) => ({
+    id: `bat-${Date.now()}-${idx}-${Math.floor(Math.random() * 1000)}`,
+    productId: b.productId,
+    brand: b.brand,
+    model: b.model,
+    type: b.type,
+    quantity: b.quantity,
+    capacityPerBatteryKwh: b.capacityPerBatteryKwh,
+    unitPriceIls: resolveLiveProductSellingPrice(products, b.productId, b.unitPriceIls),
+  }));
+
+  const batKwh = Number(
+    batteryEntries.reduce((s, b) => s + b.quantity * b.capacityPerBatteryKwh, 0).toFixed(1)
+  );
+  const rawOffer: QuotationComparisonOffer = {
+    id: `cmp-${Date.now()}-${preset.kw}-${indexNum}-${Math.floor(Math.random() * 1000)}`,
+    label: `الخيار ${indexNum}`,
+    title: `${preset.label}${batKwh > 0 ? ` · تخزين ${batKwh} kWh` : ''}`,
+    systemType: 'Hybrid',
+    phaseType: preset.phase,
+    capacityKw: computeSolarArrayKwp(preset.panels, panelW, preset.kw),
+    panelProductId: panelProd?.id || preset.panelProductId,
+    panelCount: preset.panels,
+    panelPowerW: panelW,
+    panelBrand: panelProd?.brand || preset.panelBrand || 'Jinko',
+    panelModel: panelProd?.model || '66HL4M-BDV',
+    panelUnitPriceIls: panelPrice,
+    inverterProductId: invProd?.id || preset.inverterProductId,
+    inverterBrand: invProd?.brand || preset.inverterBrand || 'Deye',
+    inverterModel: invProd?.model || preset.inverter,
+    inverterPowerKw: preset.kw,
+    inverterQty: preset.inverterQty || 1,
+    inverterUnitPriceIls: invPrice,
+    inverterLabel: `${preset.inverterBrand || 'Deye'} ${preset.inverter}`,
+    batteryType: preset.batteryType,
+    batteryProductId: batteryEntries[0]?.productId || preset.batteryProductId,
+    batteryBrand: batteryEntries[0]?.brand || preset.batteryBrand,
+    batteryModel: preset.batteryModel,
+    batteryQuantity: batteryEntries.reduce((s, b) => s + b.quantity, 0),
+    batteryCapacityKwh: batteryEntries[0]?.capacityPerBatteryKwh || preset.batteryCapacityKwh || 5,
+    batteryUnitPriceIls: batteryEntries[0]?.unitPriceIls || preset.batteryPrice,
+    batteries: batteryEntries,
+    batterySummary: preset.batteryModel,
+    batteryKwh: batKwh,
+    bmsCount: preset.bms,
+    bmsUnitPriceIls: bmsPrice,
+    cabinetCount: 0,
+    cabinetUnitPriceIls: 0,
+    customExtraItems: [],
+    ironAndMountingCostIls: preset.steel,
+    breakersAndAccessoriesCostIls: preset.breakers,
+    cablesCostIls: preset.cables || 0,
+    installationAndLaborCostIls: preset.installation || 0,
+    additionalCostsIls: 0,
+    profitAmountIls: preset.profit,
+    warrantySummary: '12/25 سنة للألواح · 5 سنوات للانفيرتر والبطاريات',
+    keySpecsSummary: `${preset.panels} لوح ${panelW}W · انفيرتر ${preset.kw}kW (${preset.phase === '3-Phase' ? '3 فاز' : '1 فاز'}) · تخزين ${batKwh} kWh`,
+    systemBenefits: [
+      'أعلى كفاءة تحويل وتوليد نهاري مستقر للأحمال المنزلية والتجارية',
+      'حماية متكاملة AC/DC وتأريض هندسي ضد الصواعق وتذبذب الشبكة',
+      'تخزين ليلي موثوق ببطاريات LiFePO4 عالية الأمان والعمر التشغيلي',
+    ],
+    expectedMonthlyKwh: 0,
+    expectedMonthlySavingsIls: 0,
+    finalPriceIls: preset.total,
+    isRecommended: indexNum === 1,
+  };
+
+  return recalculateSolarOption(rawOffer, products, {
+    editedField: 'profit',
+    targetProfitAmountIls: preset.profit,
+    kwhTariffIls,
+  });
+}
+
 export function summarizeQuotationSystem(
   quotation: Pick<
     SavedQuotation,
@@ -901,11 +1971,21 @@ export function summarizeQuotationSystem(
       : DEFAULT_KWH_TARIFF_ILS;
 
   if (!quotation.systemSpec && quotation.items.length === 0 && quotation.isComparisonOffer && quotation.comparisonOffers?.length) {
-    const primary = getPrimaryComparisonOffer(quotation.comparisonOffers)!;
+    const rawPrimary = getPrimaryComparisonOffer(quotation.comparisonOffers)!;
+    const primary = recalculateSolarOption(rawPrimary, products, { kwhTariffIls: tariffIls });
+    const batMeta = normalizeOfferBatteries(primary);
     const finalPrice = Math.max(0, Number(primary.finalPriceIls) || 0);
-    const profit = quotation.pricing?.profit ?? Math.round(finalPrice * 0.18);
-    const totalCost = Math.max(0, finalPrice - profit);
-    const marginPercent = finalPrice > 0 ? Math.round((profit / finalPrice) * 100) : 0;
+    const hasEngineCost = (primary.totalSystemCostIls || 0) > 0;
+    const totalCost = hasEngineCost
+      ? Math.round(primary.totalSystemCostIls || 0)
+      : Math.max(0, finalPrice - (quotation.pricing?.profit ?? Math.round(finalPrice * 0.18)));
+    const profit = hasEngineCost
+      ? Math.round(primary.profitAmountIls ?? finalPrice - totalCost)
+      : Math.round(quotation.pricing?.profit ?? Math.round(finalPrice * 0.18));
+    const marginPercent =
+      hasEngineCost && typeof primary.profitPercentage === 'number'
+        ? primary.profitPercentage
+        : calculateProfitMargin(profit, finalPrice);
     const totalArrayKwp = computeSolarArrayKwp(
       primary.panelCount,
       primary.panelPowerW,
@@ -923,6 +2003,8 @@ export function summarizeQuotationSystem(
       expectedAnnualSavingsIls > 0
         ? Number((finalPrice / expectedAnnualSavingsIls).toFixed(1))
         : 0;
+    const pricePerKwh =
+      batMeta.totalKwh > 0 ? Number((finalPrice / batMeta.totalKwh).toFixed(1)) : 0;
 
     return {
       panelCount: Math.max(0, Number(primary.panelCount) || 0),
@@ -930,13 +2012,23 @@ export function summarizeQuotationSystem(
       panelLabel: `${primary.panelBrand || 'Jinko'} ${primary.panelPowerW ? `${primary.panelPowerW}W` : ''}`.trim(),
       totalKwp: totalArrayKwp,
       inverterLabel: primary.inverterLabel || 'غير محدد',
-      inverterBrand: '',
-      inverterModel: primary.inverterLabel || '',
-      inverterPowerKw: Math.max(0, Number(primary.capacityKw) || 0),
-      batteryCount: primary.batteryKwh > 0 ? Math.max(1, Math.round(primary.batteryKwh / 5)) : 0,
-      batteryType: primary.batteryKwh > 0 ? 'High Voltage' : 'None',
-      batteryUnitKwh: 5,
-      totalBatteryKwh: Math.max(0, Number(primary.batteryKwh) || 0),
+      inverterBrand: primary.inverterBrand || '',
+      inverterModel: primary.inverterModel || primary.inverterLabel || '',
+      inverterPowerKw: Math.max(0, Number(primary.inverterPowerKw || primary.capacityKw) || 0),
+      batteryCount: batMeta.totalUnits,
+      batteryType:
+        batMeta.totalKwh > 0
+          ? primary.batteryType && primary.batteryType !== 'None'
+            ? primary.batteryType
+            : 'Low Voltage'
+          : 'None',
+      batteryUnitKwh: batMeta.primaryUnitKwh,
+      batteryModel: batMeta.primaryModel,
+      batteryLabel: batMeta.primaryModel,
+      batteryLines: batMeta.entries,
+      batteriesBreakdown: batMeta,
+      batteryQtyCapText: batMeta.qtyCapTextAr,
+      totalBatteryKwh: batMeta.totalKwh,
       bmsCount: primary.bmsCount || 0,
       cabinetCount: primary.cabinetCount || 0,
       systemType: primary.systemType || 'Hybrid',
@@ -945,6 +2037,7 @@ export function summarizeQuotationSystem(
       totalCost,
       profit,
       marginPercent,
+      pricePerKwh,
       expectedMonthlyKwh,
       expectedAnnualKwh,
       expectedMonthlySavingsIls,
@@ -962,15 +2055,60 @@ export function summarizeQuotationSystem(
   if (spec && equipmentItems.length === 0) {
     const panelCount = Math.max(0, Number(spec.panel?.quantity) || 0);
     const panelPower = Math.max(0, Number(spec.panel?.power) || 0);
-    const totalKwp = Number(((panelCount * panelPower) / 1000).toFixed(2));
-    const batteryCount =
-      spec.battery?.type === 'None' ? 0 : Math.max(0, Number(spec.battery?.quantity) || 0);
-    const totalBatteryKwh = Number(
-      (
-        batteryCount * Math.max(0, Number(spec.battery?.capacityPerBattery) || 0) +
-        (spec.storageCabinet?.quantity || 0) * 16
-      ).toFixed(1)
-    );
+    const cabinetOverride =
+      typeof quotation.cabinetCountOverride === 'number'
+        ? quotation.cabinetCountOverride
+        : spec.storageCabinet?.quantity || 0;
+
+    // Combine spec.batteries (if present) or spec.battery + spec.storageCabinet without double counting
+    const specEntries: ComparisonBatteryEntry[] =
+      spec.batteries && spec.batteries.length > 0
+        ? spec.batteries.map((b) => ({ ...b }))
+        : [
+            ...(spec.battery?.type !== 'None' && (Number(spec.battery?.quantity) || 0) > 0
+              ? [
+                  {
+                    id: 'spec-bat-1',
+                    productId: spec.battery.productId,
+                    brand: spec.battery.brand || (/lvtopsun/i.test(spec.battery.model || '') ? 'LVTOPSUN' : 'Deye'),
+                    model: spec.battery.model || 'بطارية ليثيوم',
+                    type: spec.battery.type as 'High Voltage' | 'Low Voltage',
+                    quantity: Math.max(0, Number(spec.battery.quantity) || 0),
+                    capacityPerBatteryKwh: Math.max(0, Number(spec.battery.capacityPerBattery) || 5),
+                    unitPriceIls: Math.max(0, Number(spec.battery.unitPrice) || 0),
+                  },
+                ]
+              : []),
+            ...(cabinetOverride > 0
+              ? [
+                  {
+                    id: 'spec-cab-1',
+                    productId: spec.storageCabinet?.productId || 'mts-bat-cab-lvtopsun',
+                    brand: 'LVTOPSUN',
+                    model: 'LVTS-512314-G4',
+                    type: 'Storage Cabinet' as const,
+                    quantity: cabinetOverride,
+                    capacityPerBatteryKwh: 16,
+                    unitPriceIls: Math.max(0, Number(spec.storageCabinet?.unitPrice) || CABINET_SELL_PRICE_ILS),
+                  },
+                ]
+              : []),
+          ];
+
+    const batMeta = normalizeOfferBatteries({
+      systemType: spec.systemType,
+      batteryType: specEntries.length > 0 ? spec.battery?.type || 'Low Voltage' : 'None',
+      batteryProductId: spec.battery?.productId,
+      batteryBrand: spec.battery?.brand,
+      batteryModel: spec.battery?.model,
+      batteryQuantity: spec.battery?.quantity,
+      batteryCapacityKwh: spec.battery?.capacityPerBattery,
+      batteryUnitPriceIls: spec.battery?.unitPrice,
+      batteries: specEntries,
+      batteryKwh: 0,
+      cabinetCount: 0,
+    });
+
     const inverterLabel =
       [spec.inverter?.brand, spec.inverter?.model].filter(Boolean).join(' ').trim() ||
       (spec.inverter?.powerKw ? `${spec.inverter.powerKw}kW` : 'غير محدد');
@@ -979,9 +2117,15 @@ export function summarizeQuotationSystem(
     const overhead =
       Math.max(0, Number(quotation.pricing?.steelAndInstallation) || 0) +
       Math.max(0, Number(quotation.pricing?.breakersAndAccessories) || 0) +
-      Math.max(0, Number(quotation.pricing?.extraCosts) || 0);
+      Math.max(0, Number(quotation.pricing?.cablesCost) || 0) +
+      Math.max(0, Number(quotation.pricing?.installationAndLaborCost) || 0) +
+      Math.max(0, Number(quotation.pricing?.extraCosts) || 0) +
+      financials.extraChargesTotal;
     const matCost = Math.max(0, Number(quotation.pricing?.materials) || 0);
-    const totalCost = matCost + overhead > 0 ? Math.round(matCost + overhead) : Math.max(0, finalPrice - (quotation.pricing?.profit ?? Math.round(finalPrice * 0.22)));
+    const totalCost =
+      matCost + overhead > 0
+        ? Math.round(matCost + overhead)
+        : Math.max(0, finalPrice - (quotation.pricing?.profit ?? Math.round(finalPrice * 0.22)));
     const revenueBeforeExclusiveVat = quotation.taxMode === 'exclusive' ? financials.subTotal : finalPrice;
     const profit = Math.round(revenueBeforeExclusiveVat - totalCost);
     const marginPercent = calculateProfitMargin(profit, revenueBeforeExclusiveVat);
@@ -995,6 +2139,8 @@ export function summarizeQuotationSystem(
       expectedAnnualSavingsIls > 0
         ? Number((finalPrice / expectedAnnualSavingsIls).toFixed(1))
         : 0;
+    const pricePerKwh =
+      batMeta.totalKwh > 0 ? Number((finalPrice / batMeta.totalKwh).toFixed(1)) : 0;
 
     return {
       panelCount,
@@ -1005,24 +2151,27 @@ export function summarizeQuotationSystem(
       inverterBrand: spec.inverter?.brand || '',
       inverterModel: spec.inverter?.model || '',
       inverterPowerKw: spec.inverter?.powerKw || 0,
-      batteryCount,
-      batteryType: spec.battery?.type || 'None',
-      batteryUnitKwh: spec.battery?.capacityPerBattery || 0,
-      totalBatteryKwh,
+      batteryCount: batMeta.totalUnits,
+      batteryType: batMeta.totalKwh > 0 ? spec.battery?.type || 'Low Voltage' : 'None',
+      batteryUnitKwh: batMeta.primaryUnitKwh,
+      batteryModel: batMeta.primaryModel,
+      batteryLabel: batMeta.primaryModel,
+      batteryLines: batMeta.entries,
+      batteriesBreakdown: batMeta,
+      batteryQtyCapText: batMeta.qtyCapTextAr,
+      totalBatteryKwh: batMeta.totalKwh,
       bmsCount:
         typeof quotation.bmsCountOverride === 'number'
           ? quotation.bmsCountOverride
           : spec.bms?.quantity || 0,
-      cabinetCount:
-        typeof quotation.cabinetCountOverride === 'number'
-          ? quotation.cabinetCountOverride
-          : spec.storageCabinet?.quantity || 0,
+      cabinetCount: cabinetOverride,
       systemType: spec.systemType || 'Hybrid',
       phaseType: quotation.phaseTypeOverride || spec.phaseType || '3-Phase',
       finalPrice,
       totalCost,
       profit,
       marginPercent,
+      pricePerKwh,
       expectedMonthlyKwh,
       expectedAnnualKwh,
       expectedMonthlySavingsIls,
@@ -1040,8 +2189,9 @@ export function summarizeQuotationSystem(
   let inverterPowerKw = 0;
   let bmsCount = 0;
   let cabinetCount = 0;
+  const parsedBatteryEntries: ComparisonBatteryEntry[] = [];
 
-  equipmentItems.forEach((it) => {
+  equipmentItems.forEach((it, idx) => {
     const qty = Math.max(0, Number(it.qty) || 0);
     const prod = products.find((p) => p.id === it.productId);
     const nameLower = `${it.name || ''} ${it.description || ''} ${prod?.model || ''} ${prod?.specs || ''}`.toLowerCase();
@@ -1061,33 +2211,55 @@ export function summarizeQuotationSystem(
       if (wMatch && !panelPower) panelPower = Number(wMatch[1]);
     }
 
-    if (/cabinet|خزانة/i.test(nameLower) || it.productId === 'sys-cabinet') {
+    if (/cabinet|خزانة/i.test(nameLower) || it.productId === 'sys-cabinet' || it.productId === 'mts-bat-cab-lvtopsun') {
       cabinetCount += qty;
       const kwhCabMatch = nameLower.match(/(\d+(?:\.\d+)?)\s*kwh/i);
-      totalBatteryKwh += (kwhCabMatch ? Number(kwhCabMatch[1]) : 16) * qty;
+      const unitCap = kwhCabMatch ? Number(kwhCabMatch[1]) : 16;
+      totalBatteryKwh += unitCap * qty;
+      parsedBatteryEntries.push({
+        id: `eq-cab-${idx}`,
+        productId: it.productId,
+        brand: it.brand || prod?.brand || 'LVTOPSUN',
+        model: it.model || prod?.model || 'LVTS-512314-G4',
+        type: 'Storage Cabinet',
+        quantity: qty,
+        capacityPerBatteryKwh: unitCap,
+        unitPriceIls: Math.max(0, Number(it.price) || 0),
+      });
       return;
     }
 
-    if (/\bbms\b|إدارة البطاريات/i.test(nameLower) || it.productId === 'sys-bms') {
+    if (/\bbms\b|إدارة البطاريات/i.test(nameLower) || it.productId === 'sys-bms' || it.productId === 'mts-bat-bms-hv') {
       bmsCount += qty;
       return;
     }
 
     if (category === 'batteries' || /بطاري|ليثيوم|lithium|gel|battery/i.test(nameLower)) {
-      if (it.productId.startsWith('sys-') && it.productId !== 'sys-battery') {
+      let batQty = qty;
+      if (it.productId.startsWith('sys-') && !it.productId.startsWith('sys-battery')) {
         const match = it.name.match(/(\d+)\s*بطار/);
-        batteryCount += match ? Number(match[1]) * qty : qty;
-      } else {
-        batteryCount += qty;
+        batQty = match ? Number(match[1]) * qty : qty;
       }
+      batteryCount += batQty;
       const kwhMatch = nameLower.match(/(\d+(?:\.\d+)?)\s*kwh/i);
-      if (kwhMatch) {
-        totalBatteryKwh += Number(kwhMatch[1]) * qty;
-      } else if (spec?.battery?.capacityPerBattery) {
-        totalBatteryKwh += Number(spec.battery.capacityPerBattery) * qty;
-      } else {
-        totalBatteryKwh += 5 * qty;
-      }
+      const unitCap = kwhMatch
+        ? Number(kwhMatch[1])
+        : prod
+          ? parseBatteryCapacityFromProduct(prod, spec?.battery?.capacityPerBattery || 5)
+          : spec?.battery?.capacityPerBattery || 5;
+      totalBatteryKwh += unitCap * batQty;
+
+      parsedBatteryEntries.push({
+        id: `eq-bat-${idx}`,
+        productId: it.productId,
+        brand: it.brand || prod?.brand || spec?.battery?.brand || 'Deye',
+        model: it.model || prod?.model || it.name.replace(/^البطاريات\s*\([^)]+\):\s*/i, '').trim(),
+        type: /high\s*voltage|\bhv\b|bos-g/i.test(nameLower) ? 'High Voltage' : 'Low Voltage',
+        quantity: batQty,
+        capacityPerBatteryKwh: unitCap,
+        unitPriceIls: Math.max(0, Number(it.price) || 0),
+      });
+
       const bmsMatch = nameLower.match(/(\d+)\s*bms/i);
       if (bmsMatch) bmsCount += Number(bmsMatch[1]);
       const cabMatch = nameLower.match(/(\d+)\s*خزانة/i);
@@ -1125,13 +2297,13 @@ export function summarizeQuotationSystem(
         return s;
       }, 0)
     : 0;
-  const extraOverhead =
-    Math.max(
-      legacySrvOverhead,
-      Math.max(0, Number(quotation.pricing?.steelAndInstallation) || 0) +
-        Math.max(0, Number(quotation.pricing?.breakersAndAccessories) || 0) +
-        Math.max(0, Number(quotation.pricing?.extraCosts) || 0)
-    );
+  const pricingOverhead =
+    Math.max(0, Number(quotation.pricing?.steelAndInstallation) || 0) +
+    Math.max(0, Number(quotation.pricing?.breakersAndAccessories) || 0) +
+    Math.max(0, Number(quotation.pricing?.cablesCost) || 0) +
+    Math.max(0, Number(quotation.pricing?.installationAndLaborCost) || 0) +
+    Math.max(0, Number(quotation.pricing?.extraCosts) || 0);
+  const extraOverhead = Math.round(Math.max(legacySrvOverhead, pricingOverhead) + financials.extraChargesTotal);
   const hasRealCost = estMaterialCost > 0 || extraOverhead > 0;
   const computedCost = Math.round(estMaterialCost + extraOverhead);
   const totalCost = hasRealCost
@@ -1157,12 +2329,21 @@ export function summarizeQuotationSystem(
     inverterPowerKw >= 18;
 
   const detectedBatteryType: 'High Voltage' | 'Low Voltage' | 'None' =
-    batteryCount === 0 && cabinetCount === 0
+    parsedBatteryEntries.length === 0
       ? 'None'
-      : equipmentItems.some((it) => /high\s*voltage|\bhv\b|bos-g/i.test(`${it.name} ${it.description || ''}`)) ||
-          spec?.battery?.type === 'High Voltage'
+      : parsedBatteryEntries.some((e) => e.type === 'High Voltage') || spec?.battery?.type === 'High Voltage'
         ? 'High Voltage'
         : 'Low Voltage';
+
+  const batMeta = normalizeOfferBatteries({
+    systemType: parsedBatteryEntries.length > 0 ? 'Hybrid' : spec?.systemType || 'On-Grid',
+    batteryType: detectedBatteryType,
+    batteries: parsedBatteryEntries,
+    batteryKwh: totalBatteryKwh,
+    cabinetCount: 0,
+  });
+  const pricePerKwh =
+    batMeta.totalKwh > 0 ? Number((finalPrice / batMeta.totalKwh).toFixed(1)) : 0;
 
   return {
     panelCount,
@@ -1173,18 +2354,20 @@ export function summarizeQuotationSystem(
     inverterBrand: spec?.inverter?.brand || '',
     inverterModel: inverterLabel || spec?.inverter?.model || '',
     inverterPowerKw,
-    batteryCount,
+    batteryCount: batMeta.totalUnits,
     batteryType: detectedBatteryType,
-    batteryUnitKwh:
-      batteryCount > 0 && totalBatteryKwh > 0
-        ? Number((totalBatteryKwh / Math.max(1, batteryCount + cabinetCount)).toFixed(1))
-        : 5,
-    totalBatteryKwh: Number(totalBatteryKwh.toFixed(1)),
+    batteryUnitKwh: batMeta.primaryUnitKwh,
+    batteryModel: batMeta.primaryModel,
+    batteryLabel: batMeta.primaryModel,
+    batteryLines: batMeta.entries,
+    batteriesBreakdown: batMeta,
+    batteryQtyCapText: batMeta.qtyCapTextAr,
+    totalBatteryKwh: batMeta.totalKwh,
     bmsCount: typeof quotation.bmsCountOverride === 'number' ? quotation.bmsCountOverride : bmsCount,
     cabinetCount:
       typeof quotation.cabinetCountOverride === 'number' ? quotation.cabinetCountOverride : cabinetCount,
     systemType:
-      batteryCount > 0 || cabinetCount > 0
+      batMeta.totalUnits > 0
         ? 'Hybrid'
         : spec?.systemType === 'Off-Grid'
           ? 'Off-Grid'
@@ -1197,6 +2380,7 @@ export function summarizeQuotationSystem(
     totalCost,
     profit,
     marginPercent,
+    pricePerKwh,
     expectedMonthlyKwh,
     expectedAnnualKwh,
     expectedMonthlySavingsIls,
@@ -1209,12 +2393,16 @@ export interface QuotationInternalCostingBreakdown {
   panelsPrice: number;
   inverterPrice: number;
   batteriesPrice: number;
+  materialsCost: number;
   steelAndInstallation: number;
   breakersAndAccessories: number;
+  cablesCost: number;
+  installationAndLaborCost: number;
   extraCosts: number;
   totalCost: number;
   profit: number;
   marginPercent: number;
+  pricePerKwh: number;
   finalPrice: number;
 }
 
@@ -1244,21 +2432,76 @@ export function computeQuotationInternalCosting(
   const equipmentItems = (quotation.items || []).filter(
     (it) => !LEGACY_SERVICE_ITEM_IDS.has(it.productId)
   );
+  const tariffIls =
+    typeof quotation.kwhTariffIls === 'number' && quotation.kwhTariffIls > 0
+      ? quotation.kwhTariffIls
+      : DEFAULT_KWH_TARIFF_ILS;
+
+  if (quotation.isComparisonOffer && quotation.comparisonOffers?.length && equipmentItems.length === 0) {
+    const primary = recalculateSolarOption(
+      getPrimaryComparisonOffer(quotation.comparisonOffers)!,
+      products,
+      { kwhTariffIls: tariffIls }
+    );
+    const panelsPrice = Math.round(
+      Math.max(0, primary.panelCount) * Math.max(0, primary.panelUnitPriceIls || 0)
+    );
+    const inverterPrice = Math.round(
+      Math.max(0, primary.inverterQty || 1) * Math.max(0, primary.inverterUnitPriceIls || 0)
+    );
+    const batteriesPrice = Math.round(
+      (primary.batteries || []).reduce((s, b) => s + Math.max(0, b.quantity) * Math.max(0, b.unitPriceIls), 0) +
+        Math.max(0, primary.bmsCount || 0) * Math.max(0, primary.bmsUnitPriceIls || 0) +
+        Math.max(0, primary.cabinetCount || 0) * Math.max(0, primary.cabinetUnitPriceIls || 0)
+    );
+    const materialsCost = Math.round(primary.materialsCostIls ?? panelsPrice + inverterPrice + batteriesPrice);
+    const steelAndInstallation = Math.round(primary.ironAndMountingCostIls || 0);
+    const breakersAndAccessories = Math.round(primary.breakersAndAccessoriesCostIls || 0);
+    const cablesCost = Math.round(primary.cablesCostIls || 0);
+    const installationAndLaborCost = Math.round(primary.installationAndLaborCostIls || 0);
+    const extraCosts = Math.round(primary.additionalCostsIls || 0);
+    return {
+      panelsPrice,
+      inverterPrice,
+      batteriesPrice,
+      materialsCost,
+      steelAndInstallation,
+      breakersAndAccessories,
+      cablesCost,
+      installationAndLaborCost,
+      extraCosts,
+      totalCost: Math.round(primary.totalSystemCostIls ?? sys.totalCost),
+      profit: Math.round(primary.profitAmountIls ?? sys.profit),
+      marginPercent:
+        typeof primary.profitPercentage === 'number' ? primary.profitPercentage : sys.marginPercent,
+      pricePerKwh: primary.pricePerKwhIls ?? sys.pricePerKwh,
+      finalPrice: Math.round(primary.finalPriceIls),
+    };
+  }
 
   let panelsPrice = 0;
   let inverterPrice = 0;
   let batteriesPrice = 0;
   let itemSteel = 0;
   let itemBreakers = 0;
+  let itemCables = 0;
   let itemExtra = 0;
 
   if (equipmentItems.length === 0 && spec) {
     panelsPrice = Math.max(0, (Number(spec.panel?.quantity) || 0) * (Number(spec.panel?.unitPrice) || 0));
     inverterPrice = Math.max(0, (Number(spec.inverter?.quantity) || 1) * (Number(spec.inverter?.unitPrice) || 0));
-    batteriesPrice =
-      spec.battery?.type !== 'None'
-        ? Math.max(0, (Number(spec.battery?.quantity) || 0) * (Number(spec.battery?.unitPrice) || 0))
-        : 0;
+    const batListCost =
+      spec.batteries && spec.batteries.length > 0
+        ? spec.batteries.reduce((s, b) => s + Math.max(0, b.quantity) * Math.max(0, b.unitPriceIls), 0)
+        : spec.battery?.type !== 'None'
+          ? Math.max(0, (Number(spec.battery?.quantity) || 0) * (Number(spec.battery?.unitPrice) || 0))
+          : 0;
+    const bmsCost = Math.max(0, (Number(spec.bms?.quantity) || 0) * (Number(spec.bms?.unitPrice) || 0));
+    const cabCost =
+      spec.batteries && spec.batteries.some((b) => b.type === 'Storage Cabinet')
+        ? 0
+        : Math.max(0, (Number(spec.storageCabinet?.quantity) || 0) * (Number(spec.storageCabinet?.unitPrice) || 0));
+    batteriesPrice = batListCost + bmsCost + cabCost;
   }
 
   equipmentItems.forEach((it) => {
@@ -1275,7 +2518,9 @@ export function computeQuotationInternalCosting(
       batteriesPrice += lineTotal;
     } else if (cat === 'mounting' || /هيكل|هياكل|حديد|تثبيت|mounting|steel/i.test(txt)) {
       itemSteel += lineTotal;
-    } else if (cat === 'breakers' || cat === 'cables' || cat === 'accessories' || /قاطع|قواطع|حماية|كوابل|كابل|مستلزمات|spd|breaker/i.test(txt)) {
+    } else if (cat === 'cables' || /كوابل|كابل|أسلاك|cable/i.test(txt)) {
+      itemCables += lineTotal;
+    } else if (cat === 'breakers' || cat === 'accessories' || /قاطع|قواطع|حماية|مستلزمات|spd|breaker/i.test(txt)) {
       itemBreakers += lineTotal;
     } else {
       itemExtra += lineTotal;
@@ -1290,21 +2535,39 @@ export function computeQuotationInternalCosting(
     typeof pr?.breakersAndAccessories === 'number' && pr.breakersAndAccessories > 0
       ? pr.breakersAndAccessories
       : itemBreakers;
+  const cablesCost =
+    typeof pr?.cablesCost === 'number' && pr.cablesCost > 0 ? pr.cablesCost : itemCables;
+  const installationAndLaborCost = Math.max(
+    0,
+    Number(pr?.installationAndLaborCost) ||
+      (Number(quotation.extraCharges?.installation) || 0) +
+        (Number(quotation.extraCharges?.labor) || 0)
+  );
   const extraCosts =
     typeof pr?.extraCosts === 'number' && pr.extraCosts > 0
       ? pr.extraCosts
-      : itemExtra;
+      : itemExtra +
+        Math.max(0, Number(quotation.extraCharges?.transport) || 0) +
+        Math.max(0, Number(quotation.extraCharges?.other) || 0);
+  const materialsCost =
+    typeof pr?.materials === 'number' && pr.materials > 0
+      ? Math.round(pr.materials)
+      : Math.round(panelsPrice + inverterPrice + batteriesPrice);
 
   return {
     panelsPrice: Math.round(panelsPrice),
     inverterPrice: Math.round(inverterPrice),
     batteriesPrice: Math.round(batteriesPrice),
+    materialsCost,
     steelAndInstallation: Math.round(steelAndInstallation),
     breakersAndAccessories: Math.round(breakersAndAccessories),
+    cablesCost: Math.round(cablesCost),
+    installationAndLaborCost: Math.round(installationAndLaborCost),
     extraCosts: Math.round(extraCosts),
     totalCost: Math.round(sys.totalCost),
     profit: Math.round(sys.profit),
     marginPercent: sys.marginPercent,
+    pricePerKwh: sys.pricePerKwh,
     finalPrice: Math.round(sys.finalPrice),
   };
 }
@@ -1323,7 +2586,7 @@ export function buildEquipmentItemsFromSpec(spec: QuotationSystemSpec): Quotatio
       sellingPriceSnapshot: spec.panel.unitPrice,
       category: 'panels',
       brand: spec.panel.brand,
-      model: `${spec.panel.power}W`,
+      model: spec.panel.model || `${spec.panel.power}W`,
     });
   }
   if (spec.inverter.quantity > 0) {
@@ -1341,23 +2604,49 @@ export function buildEquipmentItemsFromSpec(spec: QuotationSystemSpec): Quotatio
       model: spec.inverter.model,
     });
   }
-  if (spec.battery.type !== 'None' && spec.battery.quantity > 0) {
+
+  let hasCabinetInBatteries = false;
+  if (spec.batteries && spec.batteries.length > 0) {
+    spec.batteries.forEach((b, idx) => {
+      if (b.quantity <= 0) return;
+      if (b.type === 'Storage Cabinet' || b.productId === 'mts-bat-cab-lvtopsun') {
+        hasCabinetInBatteries = true;
+      }
+      const totalEntryKwh = Number((b.quantity * b.capacityPerBatteryKwh).toFixed(1));
+      items.push({
+        productId: b.productId || `sys-battery-${idx + 1}`,
+        name: `البطاريات (${b.type === 'Storage Cabinet' ? 'Cabinet' : b.type === 'High Voltage' ? 'HV' : 'LV'}): ${b.brand} ${b.model} (${b.capacityPerBatteryKwh} kWh)`.trim(),
+        description: `${b.quantity} وحدة × ${b.capacityPerBatteryKwh} kWh = ${totalEntryKwh} kWh إجمالي التخزين`,
+        warranty: '5 سنوات للبطارية',
+        qty: b.quantity,
+        price: b.unitPriceIls,
+        costPriceSnapshot: b.unitPriceIls,
+        sellingPriceSnapshot: b.unitPriceIls,
+        category: 'batteries',
+        brand: b.brand,
+        model: b.model,
+      });
+    });
+  } else if (spec.battery.type !== 'None' && spec.battery.quantity > 0) {
+    const totalEntryKwh = Number((spec.battery.quantity * (spec.battery.capacityPerBattery || 5)).toFixed(1));
     items.push({
       productId: spec.battery.productId || 'sys-battery',
-      name: `البطاريات (${spec.battery.type === 'High Voltage' ? 'HV' : 'LV'}): ${spec.battery.model}`.trim(),
-      description: `بطارية تخزين ليثيوم (${spec.battery.type}) بسعة ${spec.battery.capacityPerBattery}kWh للوحدة`,
+      name: `البطاريات (${spec.battery.type === 'High Voltage' ? 'HV' : 'LV'}): ${spec.battery.brand ? `${spec.battery.brand} ` : ''}${spec.battery.model} (${spec.battery.capacityPerBattery} kWh)`.trim(),
+      description: `بطارية تخزين ليثيوم (${spec.battery.type}) · ${spec.battery.quantity} × ${spec.battery.capacityPerBattery} kWh = ${totalEntryKwh} kWh`,
       warranty: '5 سنوات للبطارية',
       qty: spec.battery.quantity,
       price: spec.battery.unitPrice,
       costPriceSnapshot: spec.battery.unitPrice,
       sellingPriceSnapshot: spec.battery.unitPrice,
       category: 'batteries',
+      brand: spec.battery.brand || (/lvtopsun/i.test(spec.battery.model || '') ? 'LVTOPSUN' : 'Deye'),
       model: spec.battery.model,
     });
   }
+
   if (spec.bms.quantity > 0 && spec.bms.unitPrice > 0) {
     items.push({
-      productId: 'sys-bms',
+      productId: spec.bms.productId || 'sys-bms',
       name: 'وحدة تحكم وإدارة البطاريات (BMS HV)',
       description: 'وحدة تحكم ذكية لإدارة شحن وتفريغ وحماية البطاريات عالية الفولتية',
       warranty: '5 سنوات',
@@ -1368,17 +2657,38 @@ export function buildEquipmentItemsFromSpec(spec: QuotationSystemSpec): Quotatio
       category: 'batteries',
     });
   }
-  if (spec.storageCabinet.quantity > 0 && spec.storageCabinet.unitPrice > 0) {
+  if (!hasCabinetInBatteries && spec.storageCabinet.quantity > 0 && spec.storageCabinet.unitPrice > 0) {
     items.push({
-      productId: 'sys-cabinet',
-      name: 'خزانة تخزين البطاريات (Storage Cabinet 16kWh)',
-      description: 'خزانة مخصصة لتجميع وحماية البطاريات وتنظيم التمديدات بسعة 16kWh',
+      productId: spec.storageCabinet.productId || 'sys-cabinet',
+      name: 'خزانة تخزين البطاريات LVTOPSUN (Storage Cabinet 16kWh)',
+      description: 'خزانة مخصصة لتجميع وحماية البطاريات وتنظيم التمديدات بسعة 16kWh للوحدة',
       warranty: '5 سنوات',
       qty: spec.storageCabinet.quantity,
       price: spec.storageCabinet.unitPrice,
       costPriceSnapshot: spec.storageCabinet.unitPrice,
       sellingPriceSnapshot: spec.storageCabinet.unitPrice,
       category: 'batteries',
+      brand: 'LVTOPSUN',
+      model: 'LVTS-512314-G4',
+    });
+  }
+  if (spec.extraItems && spec.extraItems.length > 0) {
+    spec.extraItems.forEach((extra, idx) => {
+      if (extra.quantity <= 0) return;
+      const resolvedCategory = (
+        extra.category && extra.category !== 'service' ? extra.category : 'accessories'
+      ) as Product['category'];
+      items.push({
+        productId: extra.productId || `sys-extra-${idx + 1}`,
+        name: extra.name,
+        description: `مكون إضافي (${extra.category || 'accessories'})`,
+        warranty: 'حسب كفالة المصنع',
+        qty: extra.quantity,
+        price: extra.unitPriceIls,
+        costPriceSnapshot: extra.unitPriceIls,
+        sellingPriceSnapshot: extra.unitPriceIls,
+        category: resolvedCategory,
+      });
     });
   }
   return items;
@@ -1428,7 +2738,7 @@ export function buildQuotationVersionSnapshot(
     systemDescription: q.systemDescription,
     showItemPrices: q.showItemPrices,
     isComparisonOffer: q.isComparisonOffer,
-    comparisonOffers: q.comparisonOffers ? q.comparisonOffers.map((o) => ({ ...o })) : undefined,
+    comparisonOffers: q.comparisonOffers ? q.comparisonOffers.map((o) => cloneSolarOffer(o)) : undefined,
     createdAt: new Date().toISOString(),
     createdBy: actor || q.assignedEngineer || 'الإدارة',
   };
@@ -1567,12 +2877,12 @@ export function buildVersionComparisonMatrix(
     makeRow('inverter', 'الانفيرتر', (s) => ({
       display: s.summary.inverterLabel,
     })),
-    makeRow('batteries', 'البطاريات', (s) => ({
+    makeRow('batteries', 'البطاريات والتخزين', (s) => ({
       display:
-        s.summary.batteryCount > 0
-          ? `${s.summary.batteryCount} (${s.summary.totalBatteryKwh} kWh)`
-          : '0',
-      rawNum: s.summary.batteryCount,
+        s.summary.batteryCount > 0 || s.summary.totalBatteryKwh > 0
+          ? s.summary.batteryQtyCapText || `${s.summary.batteryCount} × ${s.summary.batteryUnitKwh} kWh = ${s.summary.totalBatteryKwh} kWh`
+          : 'بدون بطاريات',
+      rawNum: s.summary.totalBatteryKwh,
     })),
     makeRow('steel', 'الحديد والتثبيت', (s) => ({
       display: formatMoney(s.steel),

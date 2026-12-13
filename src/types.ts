@@ -301,6 +301,26 @@ export interface QuotationExtraCharges {
   other?: number;
 }
 
+export interface ComparisonBatteryEntry {
+  id: string;
+  productId?: string;
+  brand?: string;
+  model: string;
+  type?: 'High Voltage' | 'Low Voltage' | 'Storage Cabinet';
+  quantity: number;
+  capacityPerBatteryKwh: number;
+  unitPriceIls: number;
+}
+
+export interface ComparisonExtraItem {
+  id: string;
+  productId?: string;
+  name: string;
+  category?: 'panels' | 'inverters' | 'batteries' | 'mounting' | 'breakers' | 'cables' | 'accessories' | 'service' | string;
+  quantity: number;
+  unitPriceIls: number;
+}
+
 export interface QuotationSystemSpec {
   mode: 'ready' | 'custom';
   readySystemId?: string;
@@ -310,6 +330,7 @@ export interface QuotationSystemSpec {
   panel: {
     productId?: string;
     brand: string;
+    model?: string;
     power: number;
     quantity: number;
     unitPrice: number;
@@ -324,17 +345,22 @@ export interface QuotationSystemSpec {
   };
   battery: {
     productId?: string;
+    brand?: string;
     type: 'High Voltage' | 'Low Voltage' | 'None';
     model: string;
     quantity: number;
     capacityPerBattery: number;
     unitPrice: number;
   };
+  batteries?: ComparisonBatteryEntry[];
+  extraItems?: ComparisonExtraItem[];
   bms: {
+    productId?: string;
     quantity: number;
     unitPrice: number;
   };
   storageCabinet: {
+    productId?: string;
     quantity: number;
     unitPrice: number;
   };
@@ -346,6 +372,8 @@ export interface QuotationPricingBreakdown {
   materials: number;
   steelAndInstallation: number;
   breakersAndAccessories: number;
+  cablesCost?: number;
+  installationAndLaborCost?: number;
   extraCosts: number;
   profit: number;
   totalPrice: number;
@@ -359,15 +387,47 @@ export interface QuotationComparisonOffer {
   systemType: 'On-Grid' | 'Hybrid' | 'Off-Grid';
   phaseType: '1-Phase' | '3-Phase';
   capacityKw: number;
+  panelProductId?: string;
   panelCount: number;
   panelPowerW: number;
   panelBrand: string;
+  panelModel?: string;
+  panelUnitPriceIls?: number;
+  inverterProductId?: string;
+  inverterBrand?: string;
+  inverterModel?: string;
+  inverterPowerKw?: number;
+  inverterQty?: number;
+  inverterUnitPriceIls?: number;
   inverterLabel: string;
+  batteryType?: 'High Voltage' | 'Low Voltage' | 'None';
+  batteryProductId?: string;
+  batteryBrand?: string;
+  batteryModel?: string;
+  batteryQuantity?: number;
+  batteryCapacityKwh?: number;
+  batteryUnitPriceIls?: number;
+  batteries?: ComparisonBatteryEntry[];
   batterySummary: string;
   batteryKwh: number;
   bmsCount?: number;
+  bmsUnitPriceIls?: number;
   cabinetCount?: number;
+  cabinetUnitPriceIls?: number;
+  customExtraItems?: ComparisonExtraItem[];
+  materialsCostIls?: number;
+  ironAndMountingCostIls?: number;
+  breakersAndAccessoriesCostIls?: number;
+  cablesCostIls?: number;
+  installationAndLaborCostIls?: number;
+  additionalCostsIls?: number;
+  totalSystemCostIls?: number;
+  profitAmountIls?: number;
+  profitPercentage?: number;
+  pricePerKwhIls?: number;
   warrantySummary: string;
+  keySpecsSummary?: string;
+  systemBenefits?: string[];
   expectedMonthlyKwh: number;
   expectedMonthlySavingsIls: number;
   finalPriceIls: number;

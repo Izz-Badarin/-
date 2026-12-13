@@ -88,10 +88,12 @@ import {
   calculateProfitMargin,
   canConvertQuotationToContract,
   clearQuotationBuilderDraft,
+  cloneSolarOffer,
   computeGroupFinancials,
   computePricingFromBreakdown,
   computeQuotationInternalCosting,
   computeSolarArrayKwp,
+  createOfferFromPreset,
   DEFAULT_KWH_TARIFF_ILS,
   DEFAULT_QUOTATION_NOTES,
   ensureQuotationVersionsInitialized,
@@ -105,12 +107,15 @@ import {
   KANBAN_COLUMNS,
   loadQuotationBuilderDraft,
   NormalizedQuotationStatus,
+  normalizeOfferBatteries,
   normalizeQuotationStatus,
   QUOTATION_CURRENCY_META,
   QUOTATION_STATUS_META,
   READY_CAPACITY_PRESETS,
   ReadyCapacityPreset,
+  recalculateSolarOption,
   recordRecentProductId,
+  resolveLiveProductSellingPrice,
   resolveQuotationFinancials,
   sanitizeQuotationNotes,
   saveQuotationBuilderDraft,
@@ -128,6 +133,7 @@ import { QuotationOfficialReportSheet } from './quotation/QuotationOfficialRepor
 import { ProductCardPicker } from './quotation/ProductCardPicker';
 import { QuotationItemsWorkspace } from './quotation/QuotationItemsWorkspace';
 import { QuotationTemplatesDrawer } from './quotation/QuotationTemplatesDrawer';
+import { ComparisonOfferCard } from './quotation/ComparisonOfferCard';
 
 interface QuotationBuilderViewProps {
   products: Product[];
@@ -574,15 +580,19 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
 
   const currentPricingSnapshot: QuotationPricingBreakdown = useMemo(() => {
     if (isComparisonOffer && comparisonOffers.length > 0 && items.length === 0) {
-      const primaryOffer = getPrimaryComparisonOffer(comparisonOffers);
-      const cmpTotal = Math.max(0, Number(primaryOffer?.finalPriceIls) || 0);
+      const rawPrimary = getPrimaryComparisonOffer(comparisonOffers);
+      const primaryOffer = rawPrimary
+        ? recalculateSolarOption(rawPrimary, products, { kwhTariffIls })
+        : undefined;
       return {
-        materials: Math.round(cmpTotal * 0.8),
-        steelAndInstallation: 0,
-        breakersAndAccessories: 0,
-        extraCosts: 0,
-        profit: Math.round(cmpTotal * 0.2),
-        totalPrice: cmpTotal,
+        materials: primaryOffer?.materialsCostIls ?? 0,
+        steelAndInstallation: primaryOffer?.ironAndMountingCostIls ?? 0,
+        breakersAndAccessories: primaryOffer?.breakersAndAccessoriesCostIls ?? 0,
+        cablesCost: primaryOffer?.cablesCostIls ?? 0,
+        installationAndLaborCost: primaryOffer?.installationAndLaborCostIls ?? 0,
+        extraCosts: primaryOffer?.additionalCostsIls ?? 0,
+        profit: primaryOffer?.profitAmountIls ?? 0,
+        totalPrice: Math.max(0, Number(primaryOffer?.finalPriceIls) || 0),
         pricingMode: 'cost_plus',
       };
     }
@@ -889,33 +899,60 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
   };
 
   const handleApplyReadyPresetInBuilder = (preset: ReadyCapacityPreset) => {
+    const batEntries = (preset.batteryEntries || []).map((b, idx) => ({
+      id: `preset-bat-${preset.kw}-${idx}-${Date.now()}`,
+      productId: b.productId,
+      brand: b.brand,
+      model: b.model,
+      type: b.type,
+      quantity: b.quantity,
+      capacityPerBatteryKwh: b.capacityPerBatteryKwh,
+      unitPriceIls: resolveLiveProductSellingPrice(products, b.productId, b.unitPriceIls),
+    }));
+    const firstBat = batEntries[0];
+    const totalBatUnits = batEntries.reduce((s, b) => s + b.quantity, 0);
+
     const spec: QuotationSystemSpec = {
       mode: 'ready',
       readySystemName: preset.label,
       systemType: 'Hybrid',
       phaseType: preset.phase,
       panel: {
-        brand: 'Jinko',
+        productId: preset.panelProductId,
+        brand: preset.panelBrand || 'Jinko',
+        model: '66HL4M-BDV',
         power: preset.panelW,
         quantity: preset.panels,
-        unitPrice: preset.panelPrice,
+        unitPrice: resolveLiveProductSellingPrice(products, preset.panelProductId, preset.panelPrice),
       },
       inverter: {
-        brand: 'Deye',
+        productId: preset.inverterProductId,
+        brand: preset.inverterBrand || 'Deye',
         model: preset.inverter,
         powerKw: preset.kw,
-        quantity: 1,
-        unitPrice: preset.inverterPrice,
+        quantity: preset.inverterQty || 1,
+        unitPrice: resolveLiveProductSellingPrice(products, preset.inverterProductId, preset.inverterPrice),
       },
       battery: {
+        productId: firstBat?.productId || preset.batteryProductId,
         type: preset.batteryType,
-        model: preset.batteryModel,
-        quantity: preset.batteries,
-        capacityPerBattery: 5,
-        unitPrice: preset.batteryPrice,
+        brand: firstBat?.brand || preset.batteryBrand || 'Deye',
+        model: firstBat ? `${firstBat.brand} ${firstBat.model}`.trim() : preset.batteryModel,
+        quantity: totalBatUnits,
+        capacityPerBattery: firstBat?.capacityPerBatteryKwh || preset.batteryCapacityKwh || 5,
+        unitPrice: firstBat?.unitPriceIls || preset.batteryPrice,
       },
-      bms: { quantity: preset.bms, unitPrice: BMS_SELL_PRICE_ILS },
-      storageCabinet: { quantity: preset.cabinet, unitPrice: CABINET_SELL_PRICE_ILS },
+      batteries: batEntries,
+      bms: {
+        productId: 'mts-bat-bms-hv',
+        quantity: preset.bms,
+        unitPrice: resolveLiveProductSellingPrice(products, 'mts-bat-bms-hv', BMS_SELL_PRICE_ILS),
+      },
+      storageCabinet: {
+        productId: 'mts-bat-cab-lvtopsun',
+        quantity: 0,
+        unitPrice: CABINET_SELL_PRICE_ILS,
+      },
     };
 
     const nextItems = buildEquipmentItemsFromSpec(spec);
@@ -1111,7 +1148,15 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
     setPhaseTypeOverride(q.phaseTypeOverride || '');
     setShowItemPrices(Boolean(q.showItemPrices));
     setIsComparisonOffer(Boolean(q.isComparisonOffer));
-    setComparisonOffers(q.comparisonOffers ? q.comparisonOffers.map((o) => ({ ...o })) : []);
+    setComparisonOffers(
+      q.comparisonOffers
+        ? q.comparisonOffers.map((o) =>
+            recalculateSolarOption(o, products, {
+              kwhTariffIls: q.kwhTariffIls || DEFAULT_KWH_TARIFF_ILS,
+            })
+          )
+        : []
+    );
     setItems(initialItems);
     setGroups(q.groups ? q.groups.map((g) => ({ ...g })) : []);
     setInternalNotes(q.internalNotes || '');
@@ -1463,7 +1508,7 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
   }, [quoteSubView]);
 
   // =========================================================================
-  // COMPARISON MODE HANDLERS (100% live kWh / savings / discount syncing)
+  // COMPARISON MODE HANDLERS (100% live component + battery + pricing engine)
   // =========================================================================
   const handleAddCurrentBuilderSystemAsOffer = () => {
     const capKw = computeSolarArrayKwp(
@@ -1471,109 +1516,89 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
       currentSystemSummary.panelPower,
       currentSystemSummary.totalKwp || currentSystemSummary.inverterPowerKw || 10
     );
+    const batEntries = currentSystemSummary.batteriesBreakdown?.entries || [];
     const batKwh = currentSystemSummary.totalBatteryKwh || 0;
-    const batLabel =
-      batKwh > 0
-        ? `${currentSystemSummary.batteryCount > 0 ? `${currentSystemSummary.batteryCount} بطارية · ` : ''}${batKwh} kWh`
-        : 'بدون بطاريات';
+    const batLabel = currentSystemSummary.batteryQtyCapText || (batKwh > 0 ? `${batKwh} kWh` : 'بدون بطاريات');
     const nextIdx = comparisonOffers.length + 1;
-    const monthlyKwh = estimateMonthlyKwhFromPanels(
-      currentSystemSummary.panelCount,
-      currentSystemSummary.panelPower,
-      capKw
-    );
     const tariff = kwhTariffIls > 0 ? kwhTariffIls : DEFAULT_KWH_TARIFF_ILS;
+
+    const rawOffer: QuotationComparisonOffer = {
+      id: `cmp-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      label: `الخيار ${nextIdx}`,
+      title: `منظومة ${capKw}kWp${batKwh > 0 ? ` · تخزين ${batKwh} kWh` : ''}`,
+      systemType: (currentSystemSummary.systemType as 'On-Grid' | 'Hybrid' | 'Off-Grid') || 'Hybrid',
+      phaseType: (currentSystemSummary.phaseType as '1-Phase' | '3-Phase') || '3-Phase',
+      capacityKw: capKw,
+      panelProductId: systemSpec?.panel?.productId,
+      panelCount: currentSystemSummary.panelCount,
+      panelPowerW: currentSystemSummary.panelPower || 620,
+      panelBrand: systemSpec?.panel?.brand || currentSystemSummary.panelLabel || 'Jinko',
+      panelModel: systemSpec?.panel?.model,
+      panelUnitPriceIls: systemSpec?.panel?.unitPrice || 385,
+      inverterProductId: systemSpec?.inverter?.productId,
+      inverterBrand: currentSystemSummary.inverterBrand || systemSpec?.inverter?.brand || 'Deye',
+      inverterModel: currentSystemSummary.inverterModel || systemSpec?.inverter?.model || '',
+      inverterPowerKw: currentSystemSummary.inverterPowerKw || capKw,
+      inverterQty: systemSpec?.inverter?.quantity || 1,
+      inverterUnitPriceIls: systemSpec?.inverter?.unitPrice || 0,
+      inverterLabel: currentSystemSummary.inverterLabel || `${currentSystemSummary.inverterPowerKw || capKw}kW`,
+      batteryType: (currentSystemSummary.batteryType as 'High Voltage' | 'Low Voltage' | 'None') || 'None',
+      batteries: batEntries.map((b) => ({ ...b })),
+      batterySummary: batLabel,
+      batteryKwh: batKwh,
+      bmsCount: currentSystemSummary.bmsCount,
+      bmsUnitPriceIls: BMS_SELL_PRICE_ILS,
+      cabinetCount: 0,
+      cabinetUnitPriceIls: 0,
+      customExtraItems: systemSpec?.extraItems ? systemSpec.extraItems.map((it) => ({ ...it })) : [],
+      ironAndMountingCostIls: Math.max(0, Number(steelCost) || 0),
+      breakersAndAccessoriesCostIls: Math.max(0, Number(breakersCost) || 0),
+      cablesCostIls: 0,
+      installationAndLaborCostIls: Math.max(
+        0,
+        (Number(extraCharges.installation) || 0) + (Number(extraCharges.labor) || 0)
+      ),
+      additionalCostsIls: Math.max(
+        0,
+        (Number(extraCosts) || 0) +
+          (Number(extraCharges.transport) || 0) +
+          (Number(extraCharges.other) || 0)
+      ),
+      discountIls: Math.max(0, Number(discountIls) || 0),
+      warrantySummary: warrantyTerms || '12/25 سنة للألواح · 5 سنوات للانفيرتر والبطاريات',
+      expectedMonthlyKwh: 0,
+      expectedMonthlySavingsIls: 0,
+      finalPriceIls: Math.max(0, Math.round(activeBuilderFinancials.finalTotal)),
+      isRecommended: nextIdx === 1,
+    };
+
+    const calculated = recalculateSolarOption(rawOffer, products, {
+      editedField: 'finalPrice',
+      targetFinalPriceIls: Math.max(0, Math.round(activeBuilderFinancials.finalTotal)),
+      kwhTariffIls: tariff,
+    });
+
     setIsComparisonOffer(true);
-    setComparisonOffers((prev) => [
-      ...prev,
-      {
-        id: `cmp-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-        label: `الخيار ${nextIdx}`,
-        title: `منظومة ${capKw}kWp${batKwh > 0 ? ` · تخزين ${batKwh} kWh` : ''}`,
-        systemType: (currentSystemSummary.systemType as 'On-Grid' | 'Hybrid' | 'Off-Grid') || 'Hybrid',
-        phaseType: (currentSystemSummary.phaseType as '1-Phase' | '3-Phase') || '3-Phase',
-        capacityKw: capKw,
-        panelCount: currentSystemSummary.panelCount,
-        panelPowerW: currentSystemSummary.panelPower || 620,
-        panelBrand: currentSystemSummary.panelLabel || 'Jinko',
-        inverterLabel: currentSystemSummary.inverterLabel || `${currentSystemSummary.inverterPowerKw || capKw}kW`,
-        batterySummary: batLabel,
-        batteryKwh: batKwh,
-        bmsCount: currentSystemSummary.bmsCount,
-        cabinetCount: currentSystemSummary.cabinetCount,
-        warrantySummary: '12/25 سنة للألواح · 5 سنوات للانفيرتر والبطاريات',
-        expectedMonthlyKwh: monthlyKwh,
-        expectedMonthlySavingsIls: Math.round(monthlyKwh * tariff),
-        finalPriceIls: Math.max(0, Math.round(activeBuilderFinancials.finalTotal)),
-        isRecommended: nextIdx === 1,
-      },
-    ]);
+    setComparisonOffers((prev) => [...prev, calculated]);
     showToast(`تمت إضافة النظام الحالي كـ «الخيار ${nextIdx}» في المقارنة.`);
   };
 
   const handleAddPresetAsComparisonOffer = (preset: ReadyCapacityPreset) => {
-    const capKw = computeSolarArrayKwp(preset.panels, preset.panelW, preset.kw);
-    const batKwh = preset.batteries * 5 + preset.cabinet * 16;
-    const monthlyKwh = estimateMonthlyKwhFromPanels(preset.panels, preset.panelW, preset.kw);
-    const tariff = kwhTariffIls > 0 ? kwhTariffIls : DEFAULT_KWH_TARIFF_ILS;
     const nextIdx = comparisonOffers.length + 1;
+    const offer = createOfferFromPreset(preset, nextIdx, products, kwhTariffIls);
+    offer.isRecommended = comparisonOffers.length === 0;
     setIsComparisonOffer(true);
-    setComparisonOffers((prev) => [
-      ...prev,
-      {
-        id: `cmp-${Date.now()}-${preset.kw}-${prev.length}`,
-        label: `الخيار ${nextIdx}`,
-        title: `${preset.label}${batKwh > 0 ? ` · تخزين ${batKwh} kWh` : ''}`,
-        systemType: 'Hybrid',
-        phaseType: preset.phase,
-        capacityKw: capKw,
-        panelCount: preset.panels,
-        panelPowerW: preset.panelW,
-        panelBrand: 'Jinko',
-        inverterLabel: `Deye ${preset.inverter}`,
-        batterySummary: preset.batteryModel,
-        batteryKwh: batKwh,
-        bmsCount: preset.bms,
-        cabinetCount: preset.cabinet,
-        warrantySummary: '12/25 سنة للألواح · 5 سنوات للانفيرتر والبطاريات',
-        expectedMonthlyKwh: monthlyKwh,
-        expectedMonthlySavingsIls: Math.round(monthlyKwh * tariff),
-        finalPriceIls: preset.total,
-        isRecommended: prev.length === 0,
-      },
-    ]);
+    setComparisonOffers((prev) => [...prev, offer]);
   };
 
   const handleAddBlankComparisonOffer = () => {
     const nextIdx = comparisonOffers.length + 1;
-    const tariff = kwhTariffIls > 0 ? kwhTariffIls : DEFAULT_KWH_TARIFF_ILS;
-    const defaultPanels = 16;
-    const defaultPanelW = 620;
-    const capKw = computeSolarArrayKwp(defaultPanels, defaultPanelW, 10);
-    const monthlyKwh = estimateMonthlyKwhFromPanels(defaultPanels, defaultPanelW, 10);
+    const preset10 = READY_CAPACITY_PRESETS.find((p) => p.kw === 10) || READY_CAPACITY_PRESETS[0];
+    const offer = createOfferFromPreset(preset10, nextIdx, products, kwhTariffIls);
+    offer.title = `منظومة مخصصة ${offer.capacityKw}kWp`;
+    offer.isRecommended = comparisonOffers.length === 0;
     setIsComparisonOffer(true);
-    setComparisonOffers((prev) => [
-      ...prev,
-      {
-        id: `cmp-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-        label: `الخيار ${nextIdx}`,
-        title: `منظومة شمسية ${capKw}kWp`,
-        systemType: 'Hybrid',
-        phaseType: '1-Phase',
-        capacityKw: capKw,
-        panelCount: defaultPanels,
-        panelPowerW: defaultPanelW,
-        panelBrand: 'Jinko',
-        inverterLabel: 'Deye 10kW Hybrid',
-        batterySummary: '10 kWh ليثيوم',
-        batteryKwh: 10,
-        warrantySummary: '12/25 سنة للألواح · 5 سنوات للانفيرتر والبطاريات',
-        expectedMonthlyKwh: monthlyKwh,
-        expectedMonthlySavingsIls: Math.round(monthlyKwh * tariff),
-        finalPriceIls: 25000,
-        isRecommended: nextIdx === 1,
-      },
-    ]);
+    setComparisonOffers((prev) => [...prev, offer]);
   };
 
   const handleAddSolarCatalogAsComparisonOffer = () => {
@@ -1582,70 +1607,73 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
     const invKw = Number(sys.capacityKW) || 10;
     const estPanels = Math.max(2, Math.round((invKw * 1000) / 620));
     const capKw = computeSolarArrayKwp(estPanels, 620, invKw);
-    const batText = sys.components.find((c) => /بطاري|kwh|تخزين|battery/i.test(c)) || 'حسب الباقة';
+    const batText = sys.components.find((c) => /بطاري|kwh|تخزين|battery/i.test(c)) || '10 kWh ليثيوم';
     const kwhMatch = batText.match(/(\d+(?:\.\d+)?)\s*kwh/i);
     const batKwh = kwhMatch ? Number(kwhMatch[1]) : 10;
-    const monthlyKwh = estimateMonthlyKwhFromPanels(estPanels, 620, invKw);
-    const tariff = kwhTariffIls > 0 ? kwhTariffIls : DEFAULT_KWH_TARIFF_ILS;
+    const unitCap = batKwh % 16 === 0 && batKwh >= 16 ? 16 : 5;
+    const batQty = Math.max(1, Math.round(batKwh / unitCap));
     const nextIdx = comparisonOffers.length + 1;
+    const tariff = kwhTariffIls > 0 ? kwhTariffIls : DEFAULT_KWH_TARIFF_ILS;
+
+    const rawOffer: QuotationComparisonOffer = {
+      id: `cmp-${Date.now()}-${sys.id}`,
+      label: `الخيار ${nextIdx}`,
+      title: sys.name,
+      systemType: 'Hybrid',
+      phaseType: invKw >= 20 ? '3-Phase' : '1-Phase',
+      capacityKw: capKw,
+      panelProductId: 'mts-pan-jinko-620',
+      panelCount: estPanels,
+      panelPowerW: 620,
+      panelBrand: 'Jinko',
+      panelUnitPriceIls: resolveLiveProductSellingPrice(products, 'mts-pan-jinko-620', 385),
+      inverterLabel: sys.components.find((c) => /انفيرتر|عاكس|deye|inverter/i.test(c)) || `Deye ${invKw}kW`,
+      inverterPowerKw: invKw,
+      inverterQty: 1,
+      batteryType: unitCap === 16 ? 'Low Voltage' : 'Low Voltage',
+      batteries: [
+        {
+          id: `cat-bat-${Date.now()}`,
+          productId: unitCap === 16 ? 'mts-bat-cab-lvtopsun' : 'mts-bat-pack-sef5',
+          brand: unitCap === 16 ? 'LVTOPSUN' : 'Deye',
+          model: batText,
+          type: unitCap === 16 ? 'Storage Cabinet' : 'Low Voltage',
+          quantity: batQty,
+          capacityPerBatteryKwh: unitCap,
+          unitPriceIls: resolveLiveProductSellingPrice(
+            products,
+            unitCap === 16 ? 'mts-bat-cab-lvtopsun' : 'mts-bat-pack-sef5',
+            unitCap === 16 ? 7200 : 2760
+          ),
+        },
+      ],
+      batterySummary: batText,
+      batteryKwh: batKwh,
+      warrantySummary: '12/25 سنة للألواح · 5 سنوات للانفيرتر والبطاريات',
+      expectedMonthlyKwh: 0,
+      expectedMonthlySavingsIls: 0,
+      finalPriceIls: Math.max(0, Number(sys.price) || 0),
+      isRecommended: nextIdx === 1,
+    };
+
+    const calculated = recalculateSolarOption(rawOffer, products, {
+      editedField: 'finalPrice',
+      targetFinalPriceIls: Math.max(0, Number(sys.price) || 0),
+      kwhTariffIls: tariff,
+    });
 
     setIsComparisonOffer(true);
-    setComparisonOffers((prev) => [
-      ...prev,
-      {
-        id: `cmp-${Date.now()}-${sys.id}`,
-        label: `الخيار ${nextIdx}`,
-        title: sys.name,
-        systemType: 'Hybrid',
-        phaseType: invKw >= 20 ? '3-Phase' : '1-Phase',
-        capacityKw: capKw,
-        panelCount: estPanels,
-        panelPowerW: 620,
-        panelBrand: 'Jinko',
-        inverterLabel: sys.components.find((c) => /انفيرتر|عاكس|deye|inverter/i.test(c)) || `Deye ${invKw}kW`,
-        batterySummary: batText,
-        batteryKwh: batKwh,
-        warrantySummary: '12/25 سنة للألواح · 5 سنوات للانفيرتر والبطاريات',
-        expectedMonthlyKwh: monthlyKwh,
-        expectedMonthlySavingsIls: Math.round(monthlyKwh * tariff),
-        finalPriceIls: Math.max(0, Number(sys.price) || 0),
-        isRecommended: nextIdx === 1,
-      },
-    ]);
+    setComparisonOffers((prev) => [...prev, calculated]);
     setComparisonCatalogPickId('');
     showToast(`تمت إضافة باقة «${sys.name}» إلى جدول المقارنة.`);
   };
 
-  const handleUpdateBuilderComparisonOffer = (
-    idx: number,
-    patch: Partial<QuotationComparisonOffer>
-  ) => {
-    const tariff = kwhTariffIls > 0 ? kwhTariffIls : DEFAULT_KWH_TARIFF_ILS;
-    setComparisonOffers((prev) =>
-      prev.map((o, i) => {
-        if (patch.isRecommended) {
-          return i === idx ? { ...o, ...patch, isRecommended: true } : { ...o, isRecommended: false };
-        }
-        if (i !== idx) return o;
-        const merged = { ...o, ...patch };
-        // Production MUST be computed strictly from Solar Panel DC Array Power (panelCount * panelPowerW),
-        // falling back to manual capacityKw only when panelCount === 0.
-        const arrayKwp = computeSolarArrayKwp(
-          merged.panelCount,
-          merged.panelPowerW,
-          merged.capacityKw
-        );
-        merged.capacityKw = arrayKwp;
-        const mKwh = estimateMonthlyKwhFromPanels(
-          merged.panelCount,
-          merged.panelPowerW,
-          merged.capacityKw
-        );
-        merged.expectedMonthlyKwh = mKwh;
-        merged.expectedMonthlySavingsIls = Math.round(mKwh * tariff);
-        return merged;
-      })
-    );
+  const handleReplaceComparisonOffer = (idx: number, updatedOffer: QuotationComparisonOffer) => {
+    setComparisonOffers((prev) => prev.map((o, i) => (i === idx ? updatedOffer : o)));
+  };
+
+  const handleMarkRecommendedComparisonOffer = (idx: number) => {
+    setComparisonOffers((prev) => prev.map((o, i) => ({ ...o, isRecommended: i === idx })));
   };
 
   const handleMoveComparisonOffer = (idx: number, dir: -1 | 1) => {
@@ -1663,15 +1691,17 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
   const handleCloneComparisonOffer = (idx: number) => {
     const source = comparisonOffers[idx];
     if (!source) return;
-    setComparisonOffers((prev) => [
-      ...prev,
-      {
-        ...source,
+    setComparisonOffers((prev) => {
+      const cloned = cloneSolarOffer(source, {
         id: `cmp-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
         label: `الخيار ${prev.length + 1}`,
+        title: `${source.title} (نسخة)`,
         isRecommended: false,
-      },
-    ]);
+      });
+      const next = [...prev];
+      next.splice(idx + 1, 0, cloned);
+      return next;
+    });
   };
 
   const handleConfirmDeleteQuotation = () => {
@@ -2079,7 +2109,8 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
       const offerLines = q.comparisonOffers
         .map((o, idx) => {
           const rec = o.isRecommended ? ' ⭐ (الموصى به)' : '';
-          const storage = o.batteryKwh > 0 ? `تخزين ${o.batteryKwh} kWh` : 'بدون بطاريات';
+          const batMeta = normalizeOfferBatteries(o);
+          const storage = batMeta.totalKwh > 0 ? `تخزين ${batMeta.qtyCapTextAr}` : 'بدون بطاريات';
           return [
             `${idx + 1}. *${o.label}: ${o.title}*${rec}`,
             `   • القدرة: ${o.capacityKw} kWp (${o.panelCount} لوح) · ${storage}`,
@@ -2652,10 +2683,12 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
                                   {sys.inverterLabel}
                                 </span>
                               </div>
-                              <div className="flex items-center justify-between">
-                                <span className="text-slate-400">التخزين:</span>
-                                <span className="font-mono font-semibold tabular-nums">
-                                  {sys.totalBatteryKwh > 0 ? `${sys.totalBatteryKwh} kWh` : 'بدون'}
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-slate-400 shrink-0">التخزين:</span>
+                                <span className="font-mono font-semibold tabular-nums text-left truncate">
+                                  {sys.totalBatteryKwh > 0
+                                    ? sys.batteryQtyCapText || `${sys.batteryCount} × ${sys.batteryUnitKwh} kWh = ${sys.totalBatteryKwh} kWh`
+                                    : 'بدون'}
                                 </span>
                               </div>
                             </div>
@@ -4045,7 +4078,7 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
                         <span>جدول مقارنة الأنظمة للعميل ({comparisonOffers.length} خيارات)</span>
                       </h3>
                       <p className="text-[11px] text-slate-400 mt-0.5">
-                        تُحسب الإنتاجية تلقائياً على قدرة الألواح الشمسية (عدد الألواح × قدرة اللوح).
+                        كل خيار مستقل بمكوناته وأسعاره وبطارياته (العدد × سعة البطارية)، ويظهر في التقرير التنفيذي بجدول مقارنة + صفحة مفصلة لكل خيار.
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
@@ -4082,7 +4115,7 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
                           onClick={() => handleAddPresetAsComparisonOffer(preset)}
                           className="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 hover:border-amber-500/50 text-slate-200 font-mono text-[11px] font-bold transition whitespace-nowrap"
                         >
-                          + {preset.kw}kW ({formatMoney(preset.total)})
+                          + {preset.kw}kW · {preset.batteries}×{preset.batteryCapacityKwh}kWh ({formatMoney(preset.total)})
                         </button>
                       ))}
                     </div>
@@ -4120,203 +4153,158 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
                   ) : (
                     <div className="space-y-3">
                       {comparisonOffers.map((offer, idx) => (
-                        <div
-                          key={offer.id}
-                          className={`rounded-2xl border p-3.5 space-y-3 ${
-                            offer.isRecommended
-                              ? 'bg-amber-500/10 border-amber-500/50'
-                              : 'bg-slate-950/75 border-slate-800'
-                          }`}
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <input
-                                type="text"
-                                value={offer.label}
-                                onChange={(e) =>
-                                  handleUpdateBuilderComparisonOffer(idx, { label: e.target.value })
-                                }
-                                className="w-24 bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-amber-300 font-bold"
-                                placeholder="الخيار 1"
-                              />
-                              <input
-                                type="text"
-                                value={offer.title}
-                                onChange={(e) =>
-                                  handleUpdateBuilderComparisonOffer(idx, { title: e.target.value })
-                                }
-                                className="min-w-[180px] bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white font-bold"
-                                placeholder="عنوان النظام"
-                              />
-                            </div>
-                            <div className="flex items-center gap-1">
+                        <div key={offer.id} className="space-y-1">
+                          {comparisonOffers.length > 1 && (
+                            <div className="flex items-center justify-end gap-1 px-1">
                               <button
                                 type="button"
                                 disabled={idx === 0}
                                 onClick={() => handleMoveComparisonOffer(idx, -1)}
-                                className="p-1.5 rounded-lg bg-slate-900 border border-slate-800 disabled:opacity-35 text-slate-300"
+                                className="px-2 py-0.5 rounded bg-slate-950 border border-slate-800 text-slate-300 disabled:opacity-35 text-[10px] flex items-center gap-1"
                               >
-                                <ArrowUp className="w-3.5 h-3.5" />
+                                <ArrowUp className="w-3 h-3" />
+                                <span>للأعلى</span>
                               </button>
                               <button
                                 type="button"
                                 disabled={idx === comparisonOffers.length - 1}
                                 onClick={() => handleMoveComparisonOffer(idx, 1)}
-                                className="p-1.5 rounded-lg bg-slate-900 border border-slate-800 disabled:opacity-35 text-slate-300"
+                                className="px-2 py-0.5 rounded bg-slate-950 border border-slate-800 text-slate-300 disabled:opacity-35 text-[10px] flex items-center gap-1"
                               >
-                                <ArrowDown className="w-3.5 h-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleCloneComparisonOffer(idx)}
-                                className="p-1.5 rounded-lg bg-slate-900 border border-slate-800 text-teal-300"
-                              >
-                                <Copy className="w-3.5 h-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleUpdateBuilderComparisonOffer(idx, { isRecommended: true })
-                                }
-                                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1 border whitespace-nowrap ${
-                                  offer.isRecommended
-                                    ? 'bg-amber-500 text-slate-950 border-amber-400'
-                                    : 'bg-slate-900 text-slate-300 border-slate-700'
-                                }`}
-                              >
-                                <Star className="w-3 h-3" />
-                                <span>{offer.isRecommended ? 'موصى به' : 'توصية'}</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setComparisonOffers((prev) => prev.filter((_, i) => i !== idx))
-                                }
-                                className="p-1.5 rounded-lg bg-rose-500/15 text-rose-400"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
+                                <ArrowDown className="w-3 h-3" />
+                                <span>للأسفل</span>
                               </button>
                             </div>
-                          </div>
-
-                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
-                            <div>
-                              <label className="block text-[10px] text-slate-400 mb-1">النوع</label>
-                              <select
-                                value={offer.systemType}
-                                onChange={(e) =>
-                                  handleUpdateBuilderComparisonOffer(idx, {
-                                    systemType: e.target.value as 'On-Grid' | 'Hybrid' | 'Off-Grid',
-                                  })
+                          )}
+                          <ComparisonOfferCard
+                            offer={offer}
+                            index={idx}
+                            products={products}
+                            kwhTariffIls={kwhTariffIls}
+                            canViewFinancials={canViewFinancials}
+                            formatMoney={formatMoney}
+                            onUpdate={(updated) => handleReplaceComparisonOffer(idx, updated)}
+                            onClone={() => handleCloneComparisonOffer(idx)}
+                            onMarkRecommended={() => handleMarkRecommendedComparisonOffer(idx)}
+                            onRemove={() =>
+                              setComparisonOffers((prev) => {
+                                const next = prev.filter((_, i) => i !== idx);
+                                if (next.length > 0 && !next.some((o) => o.isRecommended)) {
+                                  next[0] = { ...next[0], isRecommended: true };
                                 }
-                                className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-white"
-                              >
-                                <option value="Hybrid">Hybrid</option>
-                                <option value="On-Grid">On-Grid</option>
-                                <option value="Off-Grid">Off-Grid</option>
-                              </select>
-                            </div>
-                            <div>
-                              <label className="block text-[10px] text-slate-400 mb-1">التوصيل</label>
-                              <select
-                                value={offer.phaseType}
-                                onChange={(e) =>
-                                  handleUpdateBuilderComparisonOffer(idx, {
-                                    phaseType: e.target.value as '1-Phase' | '3-Phase',
-                                  })
-                                }
-                                className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-white"
-                              >
-                                <option value="1-Phase">1 فاز</option>
-                                <option value="3-Phase">3 فاز</option>
-                              </select>
-                            </div>
-                            <div>
-                              <label className="block text-[10px] text-slate-400 mb-1">الألواح</label>
-                              <input
-                                type="number"
-                                min={0}
-                                value={offer.panelCount}
-                                onChange={(e) =>
-                                  handleUpdateBuilderComparisonOffer(idx, {
-                                    panelCount: Math.max(0, Number(e.target.value) || 0),
-                                  })
-                                }
-                                className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-white font-mono tabular-nums"
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-[10px] text-slate-400 mb-1">قدرة اللوح (W)</label>
-                              <input
-                                type="number"
-                                min={100}
-                                value={offer.panelPowerW}
-                                onChange={(e) =>
-                                  handleUpdateBuilderComparisonOffer(idx, {
-                                    panelPowerW: Math.max(100, Number(e.target.value) || 620),
-                                  })
-                                }
-                                className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-white font-mono tabular-nums"
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-[10px] text-slate-400 mb-1">التخزين (kWh)</label>
-                              <input
-                                type="number"
-                                step="0.5"
-                                value={offer.batteryKwh}
-                                onChange={(e) =>
-                                  handleUpdateBuilderComparisonOffer(idx, {
-                                    batteryKwh: Math.max(0, Number(e.target.value) || 0),
-                                  })
-                                }
-                                className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-white font-mono tabular-nums"
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-[10px] text-slate-400 mb-1">الانفيرتر</label>
-                              <input
-                                type="text"
-                                value={offer.inverterLabel}
-                                onChange={(e) =>
-                                  handleUpdateBuilderComparisonOffer(idx, {
-                                    inverterLabel: e.target.value,
-                                  })
-                                }
-                                className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-white"
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-[10px] text-slate-400 mb-1">الكفالة</label>
-                              <input
-                                type="text"
-                                value={offer.warrantySummary}
-                                onChange={(e) =>
-                                  handleUpdateBuilderComparisonOffer(idx, {
-                                    warrantySummary: e.target.value,
-                                  })
-                                }
-                                className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-emerald-300"
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-[10px] text-amber-400 font-bold mb-1">
-                                السعر النهائي ({currencySymbol})
-                              </label>
-                              <input
-                                type="number"
-                                value={Number(convertFromIls(offer.finalPriceIls).toFixed(2))}
-                                onChange={(e) =>
-                                  handleUpdateBuilderComparisonOffer(idx, {
-                                    finalPriceIls: convertToIls(Math.max(0, Number(e.target.value) || 0)),
-                                  })
-                                }
-                                className="w-full bg-slate-900 border border-amber-500/60 rounded-lg px-2 py-1.5 text-amber-300 font-mono font-black tabular-nums"
-                              />
-                            </div>
-                          </div>
+                                return next;
+                              })
+                            }
+                          />
                         </div>
                       ))}
+
+                      {/* Live Side-by-Side Comparison Preview Table */}
+                      {comparisonOffers.length > 1 && (
+                        <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-2">
+                          <div className="font-bold text-slate-200 text-[11px]">
+                            جدول المقارنة الفوري بين الخيارات:
+                          </div>
+                          <div className="overflow-x-auto">
+                            <table className="w-full text-[11px] border-collapse min-w-[580px]">
+                              <thead>
+                                <tr className="bg-slate-900 text-slate-300 border-b border-slate-800">
+                                  <th className="p-2 text-right font-bold">المعيار الفني / المالي</th>
+                                  {comparisonOffers.map((o) => (
+                                    <th
+                                      key={`bld-th-${o.id}`}
+                                      className={`p-2 text-center font-black ${
+                                        o.isRecommended ? 'text-amber-300 bg-amber-500/10' : 'text-white'
+                                      }`}
+                                    >
+                                      {o.label} — {o.title} {o.isRecommended ? '★' : ''}
+                                    </th>
+                                  ))}
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-800/80">
+                                <tr>
+                                  <td className="p-2 font-bold text-slate-400">الانفيرتر</td>
+                                  {comparisonOffers.map((o) => (
+                                    <td key={`bld-inv-${o.id}`} className="p-2 text-center text-slate-200">
+                                      {o.inverterLabel} ({o.phaseType === '3-Phase' ? '3 فاز' : '1 فاز'})
+                                    </td>
+                                  ))}
+                                </tr>
+                                <tr>
+                                  <td className="p-2 font-bold text-slate-400">الألواح والقدرة</td>
+                                  {comparisonOffers.map((o) => (
+                                    <td key={`bld-pan-${o.id}`} className="p-2 text-center font-mono text-slate-200">
+                                      {o.panelCount} × {o.panelPowerW}W ({o.capacityKw} kWp)
+                                    </td>
+                                  ))}
+                                </tr>
+                                <tr>
+                                  <td className="p-2 font-bold text-cyan-300">الشركة والموديل (البطاريات)</td>
+                                  {comparisonOffers.map((o) => {
+                                    const bm = normalizeOfferBatteries(o);
+                                    return (
+                                      <td key={`bld-bm-${o.id}`} className="p-2 text-center text-slate-200">
+                                        {bm.totalKwh > 0 ? bm.summaryTextAr : 'بدون بطاريات'}
+                                      </td>
+                                    );
+                                  })}
+                                </tr>
+                                <tr>
+                                  <td className="p-2 font-bold text-cyan-300">عدد البطاريات</td>
+                                  {comparisonOffers.map((o) => {
+                                    const bm = normalizeOfferBatteries(o);
+                                    return (
+                                      <td key={`bld-bq-${o.id}`} className="p-2 text-center font-mono font-bold text-amber-300">
+                                        {bm.totalUnits}
+                                      </td>
+                                    );
+                                  })}
+                                </tr>
+                                <tr>
+                                  <td className="p-2 font-bold text-cyan-300">سعة البطارية الواحدة (kWh)</td>
+                                  {comparisonOffers.map((o) => {
+                                    const bm = normalizeOfferBatteries(o);
+                                    return (
+                                      <td key={`bld-bc-${o.id}`} className="p-2 text-center font-mono text-cyan-300">
+                                        {bm.entries.length > 1
+                                          ? bm.entries.map((e) => `${e.capacityPerBatteryKwh} kWh`).join(' / ')
+                                          : bm.primaryUnitKwh > 0
+                                            ? `${bm.primaryUnitKwh} kWh`
+                                            : '—'}
+                                      </td>
+                                    );
+                                  })}
+                                </tr>
+                                <tr>
+                                  <td className="p-2 font-bold text-emerald-300">إجمالي التخزين (kWh)</td>
+                                  {comparisonOffers.map((o) => {
+                                    const bm = normalizeOfferBatteries(o);
+                                    return (
+                                      <td key={`bld-bt-${o.id}`} className="p-2 text-center font-mono font-black text-emerald-300">
+                                        {bm.totalKwh} kWh
+                                      </td>
+                                    );
+                                  })}
+                                </tr>
+                                <tr>
+                                  <td className="p-2 font-bold text-amber-400">السعر النهائي للعميل</td>
+                                  {comparisonOffers.map((o) => (
+                                    <td key={`bld-fp-${o.id}`} className="p-2 text-center font-mono font-black text-amber-300">
+                                      {formatMoney(o.finalPriceIls)}
+                                      {o.batteryKwh > 0 && (
+                                        <div className="text-[10px] font-normal text-cyan-300">
+                                          {formatMoney(o.pricePerKwhIls || Math.round(o.finalPriceIls / o.batteryKwh))}/kWh
+                                        </div>
+                                      )}
+                                    </td>
+                                  ))}
+                                </tr>
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -5018,16 +5006,16 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
                     </div>
                     <div className="bg-slate-950 border border-slate-800 rounded-xl p-2.5">
                       <div className="text-[10px] text-slate-400 flex items-center gap-1">
-                        <BatteryCharging className="w-3 h-3 text-emerald-400" /> التخزين
+                        <BatteryCharging className="w-3 h-3 text-emerald-400" /> التخزين والبطاريات
                       </div>
                       <div className="font-mono font-black text-white tabular-nums mt-0.5">
                         {currentSystemSummary.totalBatteryKwh > 0
                           ? `${currentSystemSummary.totalBatteryKwh} kWh`
                           : 'بدون'}
                       </div>
-                      <div className="text-[10px] text-slate-400 font-mono tabular-nums">
-                        {currentSystemSummary.batteryCount > 0
-                          ? `${currentSystemSummary.batteryCount} بطارية`
+                      <div className="text-[10px] text-cyan-300 font-mono tabular-nums truncate" title={currentSystemSummary.batteryQtyCapText}>
+                        {currentSystemSummary.totalBatteryKwh > 0
+                          ? currentSystemSummary.batteryQtyCapText || `${currentSystemSummary.batteryCount} × ${currentSystemSummary.batteryUnitKwh} kWh`
                           : 'On-Grid'}
                       </div>
                     </div>

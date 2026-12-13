@@ -3,17 +3,23 @@ import assert from 'node:assert/strict';
 import * as XLSX from 'xlsx';
 import {
   BUILTIN_QUOTATION_BUNDLES,
+  READY_CAPACITY_PRESETS,
   buildContractDraftFromQuotation,
   canConvertQuotationToContract,
+  cloneSolarOffer,
   computeGroupFinancials,
   computeItemLineFinancials,
   computeQuotationTotals,
   convertIlsCurrencyAmount,
+  createOfferFromPreset,
   generateUniqueQuotationNumber,
   getEffectiveQuotationStatus,
   instantiateQuotationBundle,
   isQuotationLockedForDirectEdit,
+  normalizeOfferBatteries,
+  recalculateSolarOption,
   resolveQuotationFinancials,
+  summarizeQuotationSystem,
   sumQuotationExtraCharges,
 } from '../src/services/quotationWorkflow.js';
 import { initialProducts } from '../src/mockData.js';
@@ -518,3 +524,132 @@ test('instantiateQuotationBundle remaps groupIds and syncs live catalog prices a
   assert.equal(panel.status, 'low_stock');
   assert.ok(panel.groupId && newGroupIds.has(panel.groupId));
 });
+
+test('recalculateSolarOption dynamically updates battery qty x cap, custom extra items, costs, and discount', () => {
+  const preset10k = READY_CAPACITY_PRESETS.find((p) => p.kw === 10);
+  assert.ok(preset10k);
+
+  // Start from preset and switch to 4 x 5 kWh = 20 kWh
+  const baseOffer = createOfferFromPreset(preset10k, 1, initialProducts);
+  const fourByFive = recalculateSolarOption(
+    {
+      ...baseOffer,
+      batteries: [
+        {
+          id: 'b-1',
+          productId: 'mts-bat-se-f5',
+          brand: 'Deye',
+          model: 'SE-F5 Pro-L (5kWh)',
+          type: 'Low Voltage',
+          quantity: 4,
+          capacityPerBatteryKwh: 5,
+          unitPriceIls: 3100,
+        },
+      ],
+    },
+    initialProducts
+  );
+  assert.equal(fourByFive.batteryQuantity, 4);
+  assert.equal(fourByFive.batteryCapacityKwh, 5);
+  assert.equal(fourByFive.batteryKwh, 20);
+  const meta20 = normalizeOfferBatteries(fourByFive);
+  assert.equal(meta20.totalUnits, 4);
+  assert.equal(meta20.primaryUnitKwh, 5);
+  assert.equal(meta20.totalKwh, 20);
+
+  // Increment battery qty 4 -> 6 (30 kWh): materials, total cost, and final price must increase by 2 * 3100 = 6200
+  const sixByFive = recalculateSolarOption(
+    {
+      ...fourByFive,
+      batteries: fourByFive.batteries!.map((b) => ({ ...b, quantity: 6 })),
+    },
+    initialProducts
+  );
+  assert.equal(sixByFive.batteryQuantity, 6);
+  assert.equal(sixByFive.batteryKwh, 30);
+  assert.equal(sixByFive.materialsCostIls! - fourByFive.materialsCostIls!, 6200);
+  assert.equal(sixByFive.totalSystemCostIls! - fourByFive.totalSystemCostIls!, 6200);
+  assert.equal(sixByFive.finalPriceIls - fourByFive.finalPriceIls, 6200);
+
+  // Add a custom extra item -> cost & final price increase; deleting it removes cost completely
+  const withExtra = recalculateSolarOption(
+    {
+      ...sixByFive,
+      customExtraItems: [
+        { id: 'ex-1', name: 'مانع صواعق إضافي', quantity: 2, unitPriceIls: 450 },
+      ],
+    },
+    initialProducts
+  );
+  assert.equal(withExtra.materialsCostIls! - sixByFive.materialsCostIls!, 900);
+  assert.equal(withExtra.finalPriceIls - sixByFive.finalPriceIls, 900);
+
+  const afterDeleteExtra = recalculateSolarOption(
+    { ...withExtra, customExtraItems: [] },
+    initialProducts
+  );
+  assert.equal(afterDeleteExtra.materialsCostIls, sixByFive.materialsCostIls);
+  assert.equal(afterDeleteExtra.finalPriceIls, sixByFive.finalPriceIls);
+
+  // Edit installation/labor cost and apply discount -> totalSystemCostIls, profit, and finalPriceIls synchronize
+  const withInstallAndDisc = recalculateSolarOption(
+    {
+      ...afterDeleteExtra,
+      installationAndLaborCostIls: (afterDeleteExtra.installationAndLaborCostIls || 0) + 1500,
+    },
+    initialProducts
+  );
+  assert.equal(withInstallAndDisc.totalSystemCostIls! - afterDeleteExtra.totalSystemCostIls!, 1500);
+  assert.equal(withInstallAndDisc.finalPriceIls - afterDeleteExtra.finalPriceIls, 1500);
+
+  const discounted = recalculateSolarOption(
+    withInstallAndDisc,
+    initialProducts,
+    { editedField: 'discount', targetDiscountIls: 1000 }
+  );
+  assert.equal(discounted.discountIls, 1000);
+  assert.equal(discounted.beforeDiscountPriceIls, withInstallAndDisc.finalPriceIls);
+  assert.equal(discounted.finalPriceIls, withInstallAndDisc.finalPriceIls - 1000);
+  assert.equal(discounted.profitAmountIls, discounted.finalPriceIls - (discounted.totalSystemCostIls || 0));
+});
+
+test('multi-battery configuration & cloneSolarOffer keep options isolated and report exact battery breakdown', () => {
+  const preset16k = READY_CAPACITY_PRESETS.find((p) => p.kw === 16);
+  assert.ok(preset16k);
+
+  const option1 = createOfferFromPreset(preset16k, 1, initialProducts);
+  const bm1 = normalizeOfferBatteries(option1);
+  assert.equal(bm1.entries.length, 2);
+  assert.equal(bm1.totalUnits, 2);
+  assert.equal(bm1.totalKwh, 21); // 1 x 16 kWh + 1 x 5 kWh
+
+  const option2 = cloneSolarOffer(option1, { id: 'cmp-clone-2', label: 'الخيار 2' });
+  option2.batteries![0].quantity = 2; // mutating clone must NOT mutate option1
+  option2.customExtraItems!.push({
+    id: 'ex-2',
+    name: 'نقل خاص',
+    quantity: 1,
+    unitPriceIls: 800,
+  });
+  const recalc2 = recalculateSolarOption(option2, initialProducts);
+
+  assert.equal(normalizeOfferBatteries(option1).totalKwh, 21);
+  assert.equal(option1.customExtraItems?.length || 0, 0);
+  assert.equal(normalizeOfferBatteries(recalc2).totalKwh, 37); // 2 x 16 + 1 x 5
+
+  const sysSummary = summarizeQuotationSystem(
+    {
+      isComparisonOffer: true,
+      comparisonOffers: [recalc2],
+      items: [],
+      taxMode: 'inclusive',
+      discount: 0,
+    },
+    initialProducts,
+    16
+  );
+  assert.equal(sysSummary.batteryCount, 3);
+  assert.equal(sysSummary.totalBatteryKwh, 37);
+  assert.equal(sysSummary.batteryLines?.length, 2);
+});
+

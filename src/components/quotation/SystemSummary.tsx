@@ -1,7 +1,12 @@
 import React from 'react';
 import { BatteryCharging, Cpu, Shield, Sun } from 'lucide-react';
 import { Product, SavedQuotation } from '../../types';
-import { computeSolarArrayKwp, summarizeQuotationSystem } from '../../services/quotationWorkflow';
+import {
+  computeSolarArrayKwp,
+  normalizeOfferBatteries,
+  recalculateSolarOption,
+  summarizeQuotationSystem,
+} from '../../services/quotationWorkflow';
 
 interface SystemSummaryProps {
   quotation: SavedQuotation;
@@ -18,6 +23,7 @@ export const SystemSummary: React.FC<SystemSummaryProps> = ({
   const spec = quotation.systemSpec;
   const offers = quotation.comparisonOffers || [];
   const isComparison = Boolean(quotation.isComparisonOffer && offers.length > 0);
+  const tariffIls = quotation.kwhTariffIls;
 
   return (
     <div className="bg-slate-950/75 border border-slate-800 rounded-2xl p-4 space-y-3">
@@ -49,69 +55,95 @@ export const SystemSummary: React.FC<SystemSummaryProps> = ({
 
       {isComparison ? (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-          {offers.map((offer, idx) => (
-            <div
-              key={offer.id || idx}
-              className={`rounded-xl p-3.5 border space-y-2 ${
-                offer.isRecommended
-                  ? 'bg-amber-500/10 border-amber-500/50'
-                  : 'bg-slate-900/90 border-slate-800'
-              }`}
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className="text-[10px] font-black px-2 py-0.5 rounded bg-slate-950 text-amber-300 border border-slate-700">
-                      {offer.label || `الخيار ${idx + 1}`}
-                    </span>
-                    {offer.isRecommended && (
-                      <span className="text-[10px] font-black px-2 py-0.5 rounded bg-amber-500 text-slate-950">
-                        موصى به
+          {offers.map((rawOffer, idx) => {
+            const offer = recalculateSolarOption(rawOffer, products, { kwhTariffIls: tariffIls });
+            const batMeta = normalizeOfferBatteries(offer);
+            return (
+              <div
+                key={offer.id || idx}
+                className={`rounded-xl p-3.5 border space-y-2 ${
+                  offer.isRecommended
+                    ? 'bg-amber-500/10 border-amber-500/50'
+                    : 'bg-slate-900/90 border-slate-800'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="text-[10px] font-black px-2 py-0.5 rounded bg-slate-950 text-amber-300 border border-slate-700">
+                        {offer.label || `الخيار ${idx + 1}`}
                       </span>
+                      {offer.isRecommended && (
+                        <span className="text-[10px] font-black px-2 py-0.5 rounded bg-amber-500 text-slate-950">
+                          موصى به
+                        </span>
+                      )}
+                    </div>
+                    <div className="font-black text-white text-sm mt-1">{offer.title}</div>
+                  </div>
+                  <div className="text-left shrink-0">
+                    {offer.beforeDiscountPriceIls && offer.beforeDiscountPriceIls > offer.finalPriceIls && (
+                      <div className="text-[10px] text-slate-400 line-through font-mono">
+                        {offer.beforeDiscountPriceIls.toLocaleString('en-US')} ₪
+                      </div>
+                    )}
+                    <div className="font-mono font-black text-amber-400 text-sm">
+                      {offer.finalPriceIls.toLocaleString('en-US')} ₪
+                    </div>
+                    {batMeta.totalKwh > 0 && (
+                      <div className="text-[10px] font-mono text-cyan-300">
+                        {(offer.pricePerKwhIls || Math.round(offer.finalPriceIls / batMeta.totalKwh)).toLocaleString('en-US')} ₪/kWh
+                      </div>
                     )}
                   </div>
-                  <div className="font-black text-white text-sm mt-1">{offer.title}</div>
                 </div>
-                <div className="text-left shrink-0">
-                  {offer.beforeDiscountPriceIls && offer.beforeDiscountPriceIls > offer.finalPriceIls && (
-                    <div className="text-[10px] text-slate-400 line-through font-mono">
-                      {offer.beforeDiscountPriceIls.toLocaleString('en-US')} ₪
+
+                <div className="grid grid-cols-2 gap-1.5 text-[11px] text-slate-300 pt-1.5 border-t border-slate-800/80">
+                  <div>
+                    <span className="text-slate-400">قدرة الألواح: </span>
+                    <strong className="font-mono text-white">
+                      {computeSolarArrayKwp(offer.panelCount, offer.panelPowerW, offer.capacityKw)} kWp
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="text-slate-400">الألواح: </span>
+                    <strong>{offer.panelCount} لوح ({offer.panelPowerW}W)</strong>
+                  </div>
+                  <div className="col-span-2 truncate">
+                    <span className="text-slate-400">الانفيرتر: </span>
+                    <strong>{offer.inverterLabel}</strong>
+                  </div>
+                  <div className="col-span-2 bg-slate-950/75 border border-slate-800 rounded-lg p-2 space-y-1">
+                    <div className="text-cyan-300 font-bold flex items-center justify-between gap-2">
+                      <span>البطاريات والتخزين:</span>
+                      <span className="font-mono text-emerald-300">الإجمالي {batMeta.totalKwh} kWh</span>
                     </div>
-                  )}
-                  <div className="font-mono font-black text-amber-400 text-sm">
-                    {offer.finalPriceIls.toLocaleString('en-US')} ₪
+                    {batMeta.totalKwh > 0 ? (
+                      <div className="space-y-0.5 text-[10.5px]">
+                        {batMeta.entries.map((bat) => (
+                          <div key={bat.id} className="flex items-center justify-between gap-2">
+                            <span className="text-slate-200 truncate">
+                              {bat.brand} {bat.model}
+                            </span>
+                            <span className="font-mono text-amber-300 shrink-0">
+                              {bat.quantity} بطارية × {bat.capacityPerBatteryKwh} kWh ={' '}
+                              {Number((bat.quantity * bat.capacityPerBatteryKwh).toFixed(1))} kWh
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="text-slate-400">بدون بطاريات تخزين</div>
+                    )}
+                  </div>
+                  <div className="col-span-2 text-emerald-300">
+                    <span className="text-slate-400">الكفالة: </span>
+                    <span>{offer.warrantySummary}</span>
                   </div>
                 </div>
               </div>
-
-              <div className="grid grid-cols-2 gap-1.5 text-[11px] text-slate-300 pt-1.5 border-t border-slate-800/80">
-                <div>
-                  <span className="text-slate-400">قدرة الألواح: </span>
-                  <strong className="font-mono text-white">
-                    {computeSolarArrayKwp(offer.panelCount, offer.panelPowerW, offer.capacityKw)} kWp
-                  </strong>
-                </div>
-                <div>
-                  <span className="text-slate-400">الألواح: </span>
-                  <strong>{offer.panelCount} لوح ({offer.panelPowerW}W)</strong>
-                </div>
-                <div className="col-span-2 truncate">
-                  <span className="text-slate-400">الانفيرتر: </span>
-                  <strong>{offer.inverterLabel}</strong>
-                </div>
-                <div className="col-span-2">
-                  <span className="text-slate-400">التخزين: </span>
-                  <strong>
-                    {offer.batteryKwh > 0 ? `${offer.batteryKwh} kWh (${offer.batterySummary})` : 'بدون بطاريات'}
-                  </strong>
-                </div>
-                <div className="col-span-2 text-emerald-300">
-                  <span className="text-slate-400">الكفالة: </span>
-                  <span>{offer.warrantySummary}</span>
-                </div>
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
@@ -153,11 +185,20 @@ export const SystemSummary: React.FC<SystemSummaryProps> = ({
               <span>البطاريات والتخزين</span>
             </div>
             <div className="font-black text-white text-sm tabular-nums">
-              {sys.batteryCount > 0 ? `${sys.batteryCount} بطارية` : 'بدون بطاريات'}
+              {sys.totalBatteryKwh > 0
+                ? `${sys.batteryCount} بطارية × ${sys.batteryUnitKwh} kWh = ${sys.totalBatteryKwh} kWh`
+                : 'بدون بطاريات'}
             </div>
+            {sys.batteryModel && (
+              <div className="text-[11px] text-cyan-300 font-semibold truncate" title={sys.batteryModel}>
+                {sys.batteryModel}
+              </div>
+            )}
             <div className="text-[11px] text-slate-300">
-              {sys.batteryCount > 0
-                ? `${sys.batteryType} · ${sys.totalBatteryKwh} kWh`
+              {sys.totalBatteryKwh > 0
+                ? sys.batteriesBreakdown?.entries && sys.batteriesBreakdown.entries.length > 1
+                  ? sys.batteriesBreakdown.summaryTextAr
+                  : `${sys.batteryType} · إجمالي ${sys.totalBatteryKwh} kWh`
                 : 'نظام مرتبط بالشبكة'}
             </div>
             {(sys.bmsCount > 0 || sys.cabinetCount > 0) && (

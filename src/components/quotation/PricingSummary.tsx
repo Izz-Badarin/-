@@ -3,6 +3,8 @@ import { Coins, Lock } from 'lucide-react';
 import { Product, SavedQuotation } from '../../types';
 import {
   computeQuotationInternalCosting,
+  normalizeOfferBatteries,
+  recalculateSolarOption,
   resolveQuotationFinancials,
 } from '../../services/quotationWorkflow';
 import { useAuth } from '../../contexts/AuthContext';
@@ -24,7 +26,9 @@ export const PricingSummary: React.FC<PricingSummaryProps> = ({
   const canViewFinancials = profile?.role !== 'viewer' && profile?.role !== 'user';
   const adminCosting = computeQuotationInternalCosting(quotation, products, vatRate);
   const resolvedFinancials = resolveQuotationFinancials(quotation, vatRate);
-  const offers = quotation.comparisonOffers || [];
+  const offers = (quotation.comparisonOffers || []).map((o) =>
+    recalculateSolarOption(o, products, { kwhTariffIls: quotation.kwhTariffIls })
+  );
   const isComparison = Boolean(quotation.isComparisonOffer && offers.length > 0);
   const prices = offers.map((o) => Number(o.finalPriceIls) || 0).filter((p) => p > 0);
   const minPrice = prices.length ? Math.min(...prices) : 0;
@@ -35,7 +39,7 @@ export const PricingSummary: React.FC<PricingSummaryProps> = ({
       <div className="flex items-center justify-between gap-2 border-b border-slate-800/80 pb-2.5">
         <div className="flex items-center gap-2 text-xs font-bold text-slate-200">
           <Coins className="w-4 h-4 text-amber-400 shrink-0" />
-          <span>{isComparison ? 'الأسعار النهائية للمقارنة' : 'التسعير التفصيلي'}</span>
+          <span>{isComparison ? 'الأسعار النهائية للمقارنة' : 'التسعير التفصيلي المتزامن'}</span>
           {!isComparison && canViewFinancials && (
             <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-md bg-slate-800 text-slate-300 border border-slate-700 font-semibold">
               <Lock className="w-2.5 h-2.5 text-amber-400" />
@@ -52,21 +56,39 @@ export const PricingSummary: React.FC<PricingSummaryProps> = ({
 
       {isComparison ? (
         <div className="space-y-2 text-xs">
-          {offers.map((o, idx) => (
-            <div
-              key={o.id || idx}
-              className={`flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 ${
-                o.isRecommended ? 'bg-amber-500/15 border border-amber-500/35' : 'bg-slate-900/70'
-              }`}
-            >
-              <span className="text-slate-200 font-bold truncate">
-                {o.label || `الخيار ${idx + 1}`}: {o.title}
-              </span>
-              <span className="font-mono font-black text-amber-400 shrink-0">
-                {formatMoney(o.finalPriceIls)}
-              </span>
-            </div>
-          ))}
+          {offers.map((o, idx) => {
+            const bm = normalizeOfferBatteries(o);
+            return (
+              <div
+                key={o.id || idx}
+                className={`flex flex-wrap items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 ${
+                  o.isRecommended ? 'bg-amber-500/15 border border-amber-500/35' : 'bg-slate-900/70'
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="text-slate-200 font-bold truncate">
+                    {o.label || `الخيار ${idx + 1}`}: {o.title}
+                  </div>
+                  <div className="text-[10px] text-cyan-300 font-mono">
+                    {bm.totalKwh > 0 ? bm.qtyCapTextAr : 'بدون بطاريات'}
+                    {canViewFinancials && (o.totalSystemCostIls || 0) > 0
+                      ? ` · تكلفة ${formatMoney(o.totalSystemCostIls || 0)} · ربح ${formatMoney(o.profitAmountIls || 0)}`
+                      : ''}
+                  </div>
+                </div>
+                <div className="text-left shrink-0">
+                  <div className="font-mono font-black text-amber-400">
+                    {formatMoney(o.finalPriceIls)}
+                  </div>
+                  {bm.totalKwh > 0 && (
+                    <div className="text-[10px] font-mono text-cyan-300">
+                      {formatMoney(o.pricePerKwhIls || Math.round(o.finalPriceIls / bm.totalKwh))}/kWh
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })}
           <div className="flex items-center justify-between pt-2 border-t border-slate-800 text-xs">
             <span className="font-bold text-slate-300">نطاق الأسعار للمقارنة</span>
             <span className="font-mono font-black text-emerald-400">
@@ -91,17 +113,33 @@ export const PricingSummary: React.FC<PricingSummaryProps> = ({
               <span>سعر البطاريات:</span>
               <span className="font-mono tabular-nums font-semibold">{formatMoney(adminCosting.batteriesPrice)}</span>
             </div>
+            <div className="flex justify-between text-slate-200 pt-1 border-t border-slate-800/50">
+              <span>تكلفة المواد والمعدات:</span>
+              <span className="font-mono tabular-nums font-bold">{formatMoney(adminCosting.materialsCost)}</span>
+            </div>
             <div className="flex justify-between text-slate-300">
-              <span>الحديد والتثبيت:</span>
+              <span>الحديد وهياكل التثبيت:</span>
               <span className="font-mono tabular-nums font-semibold">{formatMoney(adminCosting.steelAndInstallation)}</span>
             </div>
             <div className="flex justify-between text-slate-300">
               <span>القواطع والمستلزمات:</span>
               <span className="font-mono tabular-nums font-semibold">{formatMoney(adminCosting.breakersAndAccessories)}</span>
             </div>
+            {adminCosting.cablesCost > 0 && (
+              <div className="flex justify-between text-slate-300">
+                <span>الكوابل والتمديدات:</span>
+                <span className="font-mono tabular-nums font-semibold">{formatMoney(adminCosting.cablesCost)}</span>
+              </div>
+            )}
+            {adminCosting.installationAndLaborCost > 0 && (
+              <div className="flex justify-between text-slate-300">
+                <span>أجور التركيب والعمالة:</span>
+                <span className="font-mono tabular-nums font-semibold">{formatMoney(adminCosting.installationAndLaborCost)}</span>
+              </div>
+            )}
             {adminCosting.extraCosts > 0 && (
               <div className="flex justify-between text-slate-300">
-                <span>مستلزمات وتكاليف إضافية:</span>
+                <span>تكاليف إضافية ونقل:</span>
                 <span className="font-mono tabular-nums font-semibold">{formatMoney(adminCosting.extraCosts)}</span>
               </div>
             )}
@@ -126,14 +164,20 @@ export const PricingSummary: React.FC<PricingSummaryProps> = ({
             {canViewFinancials && (
               <>
                 <div className="flex justify-between text-slate-200 pt-1.5 border-t border-slate-800/70">
-                  <span>إجمالي التكلفة التقديرية:</span>
+                  <span>التكلفة الإجمالية للنظام:</span>
                   <span className="font-mono tabular-nums font-bold">{formatMoney(adminCosting.totalCost)}</span>
                 </div>
                 <div className="flex justify-between text-emerald-400">
-                  <span>الربح:</span>
+                  <span>الربح ({adminCosting.marginPercent}%):</span>
                   <span className="font-mono tabular-nums font-bold">{formatMoney(adminCosting.profit)}</span>
                 </div>
               </>
+            )}
+            {adminCosting.pricePerKwh > 0 && (
+              <div className="flex justify-between text-cyan-300 text-[11px]">
+                <span>السعر لكل كيلوواط-ساعة تخزين (kWh):</span>
+                <span className="font-mono tabular-nums font-bold">{formatMoney(adminCosting.pricePerKwh)}/kWh</span>
+              </div>
             )}
           </div>
 
