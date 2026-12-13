@@ -348,6 +348,33 @@ export function resolveGroqModel(): string {
   return process.env.GROQ_MODEL?.trim() || 'llama-3.3-70b-versatile';
 }
 
+export const DEFAULT_GEMINI_PRIMARY_MODEL = 'gemini-4-hydrogen';
+export const DEFAULT_GEMINI_FALLBACK_MODEL = 'gemini-3.5-flash-lite';
+
+export function resolveGeminiPrimaryModel(): string {
+  const configured = process.env.GEMINI_MODEL?.trim();
+  return configured || DEFAULT_GEMINI_PRIMARY_MODEL;
+}
+
+export function resolveGeminiFallbackModels(): string[] {
+  const primary = resolveGeminiPrimaryModel();
+  const rawList =
+    process.env.GEMINI_FALLBACK_MODELS?.trim() ||
+    process.env.GEMINI_FALLBACK_MODEL?.trim() ||
+    DEFAULT_GEMINI_FALLBACK_MODEL;
+  const parsed = rawList
+    .split(',')
+    .map((m) => m.trim())
+    .filter((m) => Boolean(m) && m !== primary);
+  return Array.from(new Set(parsed));
+}
+
+export function resolveGeminiModelChain(): string[] {
+  const primary = resolveGeminiPrimaryModel();
+  const fallbacks = resolveGeminiFallbackModels();
+  return Array.from(new Set([primary, ...fallbacks]));
+}
+
 export function getEnergyConsultantMonitorSnapshot(): EnergyConsultantMonitorSnapshot {
   const keyInfo = resolveGeminiApiKeyDetails();
   return {
@@ -365,7 +392,7 @@ export function getEnergyConsultantMonitorSnapshot(): EnergyConsultantMonitorSna
     groqKeyLoaded: Boolean(resolveGroqApiKey()),
     keySource: keyInfo.keySource,
     configuredProvider: (process.env.AI_CONSULTANT_PROVIDER || 'gemini').trim().toLowerCase(),
-    plannedModels: ['gemini-3.1-flash-lite', 'gemini-4-hydrogen', resolveGroqModel()],
+    plannedModels: [...resolveGeminiModelChain(), resolveGroqModel()],
     errorsByCategory: { ...monitorState.errorsByCategory },
     lastError: monitorState.lastError ? { ...monitorState.lastError } : null,
   };
@@ -582,12 +609,14 @@ export async function askGemini(ctx: ConsultantContext): Promise<EnergyConsultan
   });
 
   const promptContents = buildResultsOnlyPrompt(ctx);
-  const modelPlan: Array<{ model: string; delayBeforeMs: number }> = [
-    { model: 'gemini-3.1-flash-lite', delayBeforeMs: 0 },
-    { model: 'gemini-4-hydrogen', delayBeforeMs: 150 },
-  ];
+  const modelPlan: Array<{ model: string; delayBeforeMs: number }> = resolveGeminiModelChain().map(
+    (model, idx) => ({
+      model,
+      delayBeforeMs: idx === 0 ? 0 : 150,
+    })
+  );
 
-  let usedModel = modelPlan[0].model;
+  let usedModel = modelPlan[0]?.model || resolveGeminiPrimaryModel();
   try {
     let resp: any = null;
     for (let idx = 0; idx < modelPlan.length; idx++) {

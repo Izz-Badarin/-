@@ -14,7 +14,32 @@ export default function handler(_req: any, res: any) {
   const emailConfigured = smtpConfigured || resendConfigured;
   const emailProvider = smtpConfigured ? 'smtp' : resendConfigured ? 'resend' : 'none';
 
-  const aiMonitor = getEnergyConsultantMonitorSnapshot();
+  const rawMonitor = getEnergyConsultantMonitorSnapshot();
+  const aiMonitor = {
+    startedAtIso: rawMonitor.startedAtIso,
+    totalRequests: rawMonitor.totalRequests,
+    geminiSuccessCount: rawMonitor.geminiSuccessCount,
+    groqSuccessCount: rawMonitor.groqSuccessCount,
+    cacheHitCount: rawMonitor.cacheHitCount,
+    fallbackCount: rawMonitor.fallbackCount,
+    guardBlockedCount: rawMonitor.guardBlockedCount,
+    cacheEntries: rawMonitor.cacheEntries,
+    fallbackEnabled: rawMonitor.fallbackEnabled,
+    cacheEnabled: rawMonitor.cacheEnabled,
+    keyLoaded: rawMonitor.keyLoaded,
+    groqKeyLoaded: rawMonitor.groqKeyLoaded,
+    configuredProvider: rawMonitor.configuredProvider,
+    plannedModels: rawMonitor.plannedModels,
+    errorsByCategory: rawMonitor.errorsByCategory,
+    lastError: rawMonitor.lastError
+      ? {
+          timestampIso: rawMonitor.lastError.timestampIso,
+          category: rawMonitor.lastError.category,
+          httpStatus: rawMonitor.lastError.httpStatus,
+          model: rawMonitor.lastError.model,
+        }
+      : null,
+  };
   const aiConfigured = Boolean(
     resolveGeminiApiKey() ||
       resolveGroqApiKey() ||

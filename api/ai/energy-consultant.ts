@@ -4,6 +4,7 @@ import {
   isAiFallbackEnabled,
   localFallback,
   recordGuardBlockedInMonitor,
+  resolveGeminiPrimaryModel,
 } from '../../server/energyConsultant.js';
 import {
   evaluateEnergyConsultantGuard,
@@ -102,7 +103,7 @@ export default async function handler(req: any, res: any) {
         userKey: guard.userKey,
         modelUsed:
           result.modelUsed ||
-          (result.providerId === 'gemini-free-tier' ? 'gemini-4-hydrogen' : result.providerId),
+          (result.providerId === 'gemini-free-tier' ? resolveGeminiPrimaryModel() : result.providerId),
         mode: guard.mode,
         cacheHit: Boolean(result.cacheHit),
       },

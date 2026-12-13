@@ -1,3 +1,5 @@
+import { hasRoleAtLeast, verifyFirebaseRequestActor } from '../../server/firebaseAuthGuard.js';
+
 const CATEGORY_SEARCH_KEYWORDS: Record<string, string[]> = {
   panels: ['photovoltaic solar panel', 'monocrystalline solar panel'],
   inverters: ['solar power inverter', 'hybrid solar inverter'],
@@ -113,6 +115,16 @@ async function searchWikimediaImages(queryText: string): Promise<ImageSearchCand
 export default async function handler(req: any, res: any) {
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'Method Not Allowed' });
+    return;
+  }
+
+  const actor = await verifyFirebaseRequestActor(req);
+  if (!actor.authenticated) {
+    res.status(401).json({ error: actor.error || 'المصادقة مطلوبة للبحث عن صور المنتجات.' });
+    return;
+  }
+  if (!hasRoleAtLeast(actor.role, 'editor')) {
+    res.status(403).json({ error: 'لا تملك صلاحية البحث عن صور المنتجات.' });
     return;
   }
 

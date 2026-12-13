@@ -10,7 +10,7 @@ import {
   setDoc,
   type Unsubscribe,
 } from 'firebase/firestore';
-import { auth, db, WORKSPACE_ID } from '../firebase';
+import { auth, db, getFirebaseAuthHeaders, WORKSPACE_ID } from '../firebase';
 import type {
   AiLogProvider,
   AiLogRecord,
@@ -135,23 +135,30 @@ export async function recordAiUsageLog(input: RecordAiUsageInput): Promise<void>
     // Silent non-blocking fallback when rules are not yet deployed on external Firebase project
   });
 
-  // 2. Local server mirror
-  const serverPromise = fetch('/api/ai/usage-logs', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      userLabel: safeUserLabel,
-      requestCount: safeRequestCount,
-      charCount: safeCharCount,
-      status: safeStatus,
-      provider: normalized.provider,
-      mode: safeMode,
-      ...(safeSystemType ? { systemType: safeSystemType } : {}),
-      ...(combinedReason ? { errorReason: combinedReason } : {}),
-    }),
-  }).catch(() => {
-    // Non-blocking audit logging failure should not crash user consultation flow
-  });
+  // 2. Local server mirror (authenticated staff only; visitor queries are logged directly by /api/ai/energy-consultant)
+  const serverPromise = auth.currentUser?.emailVerified
+    ? getFirebaseAuthHeaders()
+        .then((authHeaders) => {
+          if (!authHeaders.Authorization) return;
+          return fetch('/api/ai/usage-logs', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...authHeaders },
+            body: JSON.stringify({
+              userLabel: safeUserLabel,
+              requestCount: safeRequestCount,
+              charCount: safeCharCount,
+              status: safeStatus,
+              provider: normalized.provider,
+              mode: safeMode,
+              ...(safeSystemType ? { systemType: safeSystemType } : {}),
+              ...(combinedReason ? { errorReason: combinedReason } : {}),
+            }),
+          });
+        })
+        .catch(() => {
+          // Non-blocking audit logging failure should not crash user consultation flow
+        })
+    : Promise.resolve();
 
   await Promise.allSettled([firestorePromise, serverPromise]);
 }
@@ -198,22 +205,28 @@ export async function recordAiLog(input: RecordAiLogInput): Promise<void> {
     // Non-blocking fallback when rules are not yet deployed on external Firebase project
   });
 
-  // 2. Local server mirror (skipped if /api/ai/energy-consultant already appended it)
-  const serverPromise = input.skipServerMirror
-    ? Promise.resolve()
-    : fetch('/api/ai/logs', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          provider: input.provider,
-          status: input.status,
-          error: safeError,
-          responseTime: safeResponseTime,
-          userId: safeUserId,
-        }),
-      }).catch(() => {
-        // Non-blocking audit logging failure should not crash user consultation flow
-      });
+  // 2. Local server mirror (skipped if /api/ai/energy-consultant already appended it or caller is unauthenticated)
+  const serverPromise =
+    input.skipServerMirror || !auth.currentUser?.emailVerified
+      ? Promise.resolve()
+      : getFirebaseAuthHeaders()
+          .then((authHeaders) => {
+            if (!authHeaders.Authorization) return;
+            return fetch('/api/ai/logs', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', ...authHeaders },
+              body: JSON.stringify({
+                provider: input.provider,
+                status: input.status,
+                error: safeError,
+                responseTime: safeResponseTime,
+                userId: safeUserId,
+              }),
+            });
+          })
+          .catch(() => {
+            // Non-blocking audit logging failure should not crash user consultation flow
+          });
 
   await Promise.allSettled([firestorePromise, serverPromise]);
 }
@@ -248,8 +261,11 @@ function mapAiLogRow(d: any): AiLogRecord {
 }
 
 async function fetchServerUsageLogs(maxRows = 80): Promise<AiUsageLog[]> {
+  if (!auth.currentUser?.emailVerified) return [];
   try {
-    const resp = await fetch('/api/ai/usage-logs', { cache: 'no-store' });
+    const authHeaders = await getFirebaseAuthHeaders();
+    if (!authHeaders.Authorization) return [];
+    const resp = await fetch('/api/ai/usage-logs', { cache: 'no-store', headers: authHeaders });
     if (!resp.ok) return [];
     const data = (await resp.json().catch(() => null)) as { ok?: boolean; logs?: any[] } | null;
     if (!data || !Array.isArray(data.logs)) return [];
@@ -260,8 +276,11 @@ async function fetchServerUsageLogs(maxRows = 80): Promise<AiUsageLog[]> {
 }
 
 async function fetchServerAiLogs(maxRows = 80): Promise<AiLogRecord[]> {
+  if (!auth.currentUser?.emailVerified) return [];
   try {
-    const resp = await fetch('/api/ai/logs', { cache: 'no-store' });
+    const authHeaders = await getFirebaseAuthHeaders();
+    if (!authHeaders.Authorization) return [];
+    const resp = await fetch('/api/ai/logs', { cache: 'no-store', headers: authHeaders });
     if (!resp.ok) return [];
     const data = (await resp.json().catch(() => null)) as { ok?: boolean; logs?: any[] } | null;
     if (!data || !Array.isArray(data.logs)) return [];

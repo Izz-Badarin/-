@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
 import * as XLSX from 'xlsx';
 import {
   BUILTIN_QUOTATION_BUNDLES,
@@ -68,6 +71,17 @@ import {
 } from '../src/utils/contractCalculator.js';
 import { parseAndValidateExcelBuffer } from '../src/utils/excelProductImport.js';
 import { extractBearerToken, verifyFirebaseRequestActor } from '../server/firebaseAuthGuard.js';
+import {
+  DEFAULT_GEMINI_FALLBACK_MODEL,
+  DEFAULT_GEMINI_PRIMARY_MODEL,
+  resolveGeminiFallbackModels,
+  resolveGeminiModelChain,
+  resolveGeminiPrimaryModel,
+} from '../server/energyConsultant.js';
+import { createApiApp } from '../server.js';
+import vercelHealthHandler from '../api/health.js';
+import vercelSearchImageHandler from '../api/products/search-image.js';
+import vercelGenerateProductImageHandler from '../api/ai/generate-product-image.js';
 import type {
   EnergySettings,
   Product,
@@ -1718,5 +1732,547 @@ test('recalculateSolarOption excludes VAT from profit across inclusive/exclusive
     false
   );
 });
+
+// =========================================================
+// Phase 1 Security, RBAC & Model Configuration Tests
+// =========================================================
+
+interface MockUserSpec {
+  email: string;
+  role: 'user' | 'viewer' | 'editor' | 'admin' | 'super_admin';
+  emailVerified?: boolean;
+  disabled?: boolean;
+}
+
+const TOKEN_USERS: Record<string, MockUserSpec> = {
+  'test-token-basic-user-0001': { email: 'guest-account@example.com', role: 'user', emailVerified: true },
+  'test-token-viewer-role-0002': { email: 'viewer.staff@example.com', role: 'viewer', emailVerified: true },
+  'test-token-editor-role-0003': { email: 'editor.staff@example.com', role: 'editor', emailVerified: true },
+  'test-token-admin-role-0004': { email: 'admin.staff@example.com', role: 'admin', emailVerified: true },
+  'test-token-unverified-0005': { email: 'unverified.staff@example.com', role: 'admin', emailVerified: false },
+};
+
+function snapshotCacheFiles(relPaths: string[]): Array<{ abs: string; content: string | null }> {
+  return relPaths.map((rel) => {
+    const abs = path.resolve(process.cwd(), rel);
+    return {
+      abs,
+      content: fs.existsSync(abs) ? fs.readFileSync(abs, 'utf8') : null,
+    };
+  });
+}
+
+function restoreCacheFiles(snaps: Array<{ abs: string; content: string | null }>): void {
+  for (const snap of snaps) {
+    if (snap.content === null) {
+      if (fs.existsSync(snap.abs)) fs.unlinkSync(snap.abs);
+    } else {
+      fs.mkdirSync(path.dirname(snap.abs), { recursive: true });
+      fs.writeFileSync(snap.abs, snap.content, 'utf8');
+    }
+  }
+}
+
+function createMockVercelRes() {
+  const headers: Record<string, string> = {};
+  let statusCode = 200;
+  let body: any = null;
+  const res = {
+    setHeader(name: string, val: string) {
+      headers[name.toLowerCase()] = val;
+      return res;
+    },
+    status(code: number) {
+      statusCode = code;
+      return res;
+    },
+    json(payload: any) {
+      body = payload;
+      return res;
+    },
+    get statusCode() {
+      return statusCode;
+    },
+    get body() {
+      return body;
+    },
+    get headers() {
+      return headers;
+    },
+  };
+  return res;
+}
+
+test('Gemini model chain reads env overrides cleanly and never defaults to retired experimental models', () => {
+  const prevPrimary = process.env.GEMINI_MODEL;
+  const prevFallback = process.env.GEMINI_FALLBACK_MODEL;
+  const prevFallbacks = process.env.GEMINI_FALLBACK_MODELS;
+  try {
+    delete process.env.GEMINI_MODEL;
+    delete process.env.GEMINI_FALLBACK_MODEL;
+    delete process.env.GEMINI_FALLBACK_MODELS;
+
+    assert.equal(resolveGeminiPrimaryModel(), DEFAULT_GEMINI_PRIMARY_MODEL);
+    assert.deepEqual(resolveGeminiFallbackModels(), [DEFAULT_GEMINI_FALLBACK_MODEL]);
+    assert.deepEqual(resolveGeminiModelChain(), [
+      DEFAULT_GEMINI_PRIMARY_MODEL,
+      DEFAULT_GEMINI_FALLBACK_MODEL,
+    ]);
+    assert.equal(resolveGeminiModelChain().includes('gemini-3.1-flash-lite'), false);
+
+    process.env.GEMINI_MODEL = 'gemini-custom-primary';
+    process.env.GEMINI_FALLBACK_MODELS = 'gemini-fallback-a, gemini-custom-primary, gemini-fallback-b';
+    assert.equal(resolveGeminiPrimaryModel(), 'gemini-custom-primary');
+    assert.deepEqual(resolveGeminiFallbackModels(), ['gemini-fallback-a', 'gemini-fallback-b']);
+    assert.deepEqual(resolveGeminiModelChain(), [
+      'gemini-custom-primary',
+      'gemini-fallback-a',
+      'gemini-fallback-b',
+    ]);
+  } finally {
+    if (prevPrimary === undefined) delete process.env.GEMINI_MODEL;
+    else process.env.GEMINI_MODEL = prevPrimary;
+    if (prevFallback === undefined) delete process.env.GEMINI_FALLBACK_MODEL;
+    else process.env.GEMINI_FALLBACK_MODEL = prevFallback;
+    if (prevFallbacks === undefined) delete process.env.GEMINI_FALLBACK_MODELS;
+    else process.env.GEMINI_FALLBACK_MODELS = prevFallbacks;
+  }
+});
+
+test('Express API enforces Firebase auth & RBAC on AI, image, log, and internal ERP routes and supports Gemini fallback', async () => {
+  const cacheSnaps = snapshotCacheFiles([
+    '.cache/ai-logs.json',
+    '.cache/ai-usage-logs.json',
+    '.cache/inventory-api-state.json',
+  ]);
+  const prevDisableListen = process.env.RAWAFID_DISABLE_AUTO_LISTEN;
+  const prevGeminiKey = process.env.GEMINI_API_KEY;
+  const prevGeminiModel = process.env.GEMINI_MODEL;
+  const prevGeminiFallbacks = process.env.GEMINI_FALLBACK_MODELS;
+  const originalFetch = globalThis.fetch;
+
+  process.env.RAWAFID_DISABLE_AUTO_LISTEN = 'true';
+  process.env.GEMINI_API_KEY = 'AIzaSyTestFakeCredentialTokenForUnitSuite1234';
+  process.env.GEMINI_MODEL = 'gemini-primary-test-model';
+  process.env.GEMINI_FALLBACK_MODELS = 'gemini-fallback-test-model';
+
+  const geminiCalledModels: string[] = [];
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+
+    if (url.startsWith('http://127.0.0.1:') || url.startsWith('http://localhost:')) {
+      return originalFetch(input, init);
+    }
+
+    if (url.includes('identitytoolkit.googleapis.com/v1/accounts:lookup')) {
+      const parsed = JSON.parse(String(init?.body || '{}')) as { idToken?: string };
+      const spec = parsed.idToken ? TOKEN_USERS[parsed.idToken] : undefined;
+      if (!spec) {
+        return new Response(JSON.stringify({ error: { message: 'INVALID_ID_TOKEN' } }), {
+          status: 400,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(
+        JSON.stringify({
+          users: [
+            {
+              localId: `uid-${spec.role}`,
+              email: spec.email,
+              emailVerified: spec.emailVerified ?? true,
+              displayName: `Test ${spec.role}`,
+              disabled: spec.disabled ?? false,
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    if (url.includes('firestore.googleapis.com/v1/') && url.includes('/documents/user_directory/')) {
+      const encodedEmail = url.split('/documents/user_directory/')[1]?.split('?')[0] || '';
+      const targetEmail = decodeURIComponent(encodedEmail).toLowerCase();
+      const matched = Object.values(TOKEN_USERS).find((u) => u.email.toLowerCase() === targetEmail);
+      return new Response(
+        JSON.stringify({
+          fields: {
+            role: { stringValue: matched?.role || 'user' },
+            status: { stringValue: 'active' },
+            fullName: { stringValue: `Test ${matched?.role || 'user'}` },
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    if (url.includes('api.openverse.org/')) {
+      return new Response(
+        JSON.stringify({
+          results: [
+            {
+              url: 'https://images.example.com/deye-inverter.jpg',
+              thumbnail: 'https://images.example.com/deye-inverter-thumb.jpg',
+              title: 'Deye Hybrid Inverter',
+              width: 800,
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    if (url.includes('commons.wikimedia.org/')) {
+      return new Response(JSON.stringify({ query: { pages: {} } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    if (url.includes('image.pollinations.ai/')) {
+      const jpegBytes = new Uint8Array(1024).fill(0xab);
+      jpegBytes.set([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10], 0);
+      return new Response(jpegBytes, {
+        status: 200,
+        headers: { 'Content-Type': 'image/jpeg' },
+      });
+    }
+
+    if (url.includes('generativelanguage.googleapis.com/')) {
+      const modelMatch = url.match(/models\/([^/:?]+)/);
+      const modelName = modelMatch?.[1] || 'unknown';
+      geminiCalledModels.push(modelName);
+      if (modelName === 'gemini-primary-test-model') {
+        return new Response(
+          JSON.stringify({ error: { code: 404, message: 'Model unavailable', status: 'NOT_FOUND' } }),
+          { status: 404, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+
+      const isFinancial = String(init?.body || '').includes('executiveSummary');
+      const jsonPayload = isFinancial
+        ? {
+            executiveSummary: 'السيولة مستقرة مع هامش ربح إيجابي.',
+            cashFlowHealthScore: 82,
+            cashFlowAssessment: 'التدفق النقدي جيد ومستقر.',
+            profitMarginInsights: [
+              { title: 'تحسين هامش العواكس', detail: 'ضبط خصومات الجملة.', estimatedImpact: '+3%' },
+            ],
+            inventoryOptimization: [
+              { itemOrCategory: 'الألواح', action: 'إعادة طلب', reason: 'حركة بيع مرتفعة' },
+            ],
+            sevenDayActionPlan: ['مراجعة فواتير الموردين المستحقة'],
+          }
+        : {
+            englishPhotoPrompt: 'clean commercial studio photo of hybrid solar inverter on dark background',
+            suggestedSpecsAr: 'عاكس هجين عالي الكفاءة بقدرة 10 كيلوواط',
+          };
+
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: { parts: [{ text: JSON.stringify(jsonPayload) }] },
+              finishReason: 'STOP',
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    throw new Error(`Unexpected external fetch during test: ${url}`);
+  }) as typeof globalThis.fetch;
+
+  const app = createApiApp();
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const addr = server.address();
+  assert.ok(addr && typeof addr === 'object');
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  const reqJson = async (
+    route: string,
+    method: 'GET' | 'POST',
+    token?: string,
+    payload?: Record<string, unknown>
+  ) => {
+    const resp = await fetch(`${baseUrl}${route}`, {
+      method,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      ...(payload !== undefined ? { body: JSON.stringify(payload) } : {}),
+    });
+    const data = await resp.json().catch(() => ({}));
+    return { status: resp.status, data };
+  };
+
+  try {
+    // 1. /api/health returns ok without leaking keySource or raw error detail
+    const healthRes = await reqJson('/api/health', 'GET');
+    assert.equal(healthRes.status, 200);
+    assert.equal(healthRes.data.ok, true);
+    assert.equal('keySource' in (healthRes.data.aiMonitor || {}), false);
+
+    // 2. Unauthenticated requests -> 401 across all secured endpoints
+    for (const [method, route, body] of [
+      ['GET', '/api/ai/logs'],
+      ['POST', '/api/ai/logs', { provider: 'local', status: 'fallback', responseTime: 10 }],
+      ['GET', '/api/ai/usage-logs'],
+      ['POST', '/api/ai/usage-logs', { requestCount: 1, charCount: 10, status: 'success', provider: 'gemini-free-tier', mode: 'chat' }],
+      ['POST', '/api/products/search-image', { name: 'Deye 10kW', category: 'inverters' }],
+      ['POST', '/api/ai/generate-product-image', { name: 'Deye 10kW', category: 'inverters' }],
+      ['POST', '/api/ai/financial-consultant', { focusArea: 'all', currency: 'ILS' }],
+      ['GET', '/api/suppliers'],
+      ['GET', '/api/products'],
+      ['GET', '/api/products/mts-inv-5k/price-history'],
+    ] as const) {
+      const r = await reqJson(route, method, undefined, body ? { ...body } : undefined);
+      assert.equal(r.status, 401, `Expected 401 for unauthenticated ${method} ${route}`);
+    }
+
+    // Unverified email token -> 401
+    const unverifiedRes = await reqJson('/api/ai/financial-consultant', 'POST', 'test-token-unverified-0005', {});
+    assert.equal(unverifiedRes.status, 401);
+
+    // 3. Insufficient role -> 403
+    assert.equal((await reqJson('/api/products', 'GET', 'test-token-basic-user-0001')).status, 403);
+    assert.equal((await reqJson('/api/ai/logs', 'POST', 'test-token-basic-user-0001', { provider: 'local' })).status, 403);
+    assert.equal((await reqJson('/api/ai/logs', 'GET', 'test-token-viewer-role-0002')).status, 403);
+    assert.equal((await reqJson('/api/ai/usage-logs', 'GET', 'test-token-editor-role-0003')).status, 403);
+    assert.equal(
+      (await reqJson('/api/products/search-image', 'POST', 'test-token-viewer-role-0002', { name: 'Panel' })).status,
+      403
+    );
+    assert.equal(
+      (await reqJson('/api/ai/generate-product-image', 'POST', 'test-token-viewer-role-0002', { name: 'Panel' })).status,
+      403
+    );
+    assert.equal(
+      (await reqJson('/api/ai/financial-consultant', 'POST', 'test-token-editor-role-0003', { focusArea: 'all' })).status,
+      403
+    );
+
+    // 4. Viewer authorized reads and pinned-identity log writes -> 200
+    const productsRes = await reqJson('/api/products', 'GET', 'test-token-viewer-role-0002');
+    assert.equal(productsRes.status, 200);
+    assert.equal(productsRes.data.ok, true);
+
+    const suppliersRes = await reqJson('/api/suppliers', 'GET', 'test-token-viewer-role-0002');
+    assert.equal(suppliersRes.status, 200);
+    assert.equal(suppliersRes.data.ok, true);
+
+    const logWriteRes = await reqJson('/api/ai/logs', 'POST', 'test-token-viewer-role-0002', {
+      provider: 'gemini',
+      status: 'success',
+      responseTime: 42,
+      userId: 'spoofed-someone-else@evil.com',
+    });
+    assert.equal(logWriteRes.status, 200);
+    assert.equal(logWriteRes.data.log.userId, 'viewer.staff@example.com');
+
+    const usageWriteRes = await reqJson('/api/ai/usage-logs', 'POST', 'test-token-viewer-role-0002', {
+      userLabel: 'spoofed-label@evil.com',
+      requestCount: 1,
+      charCount: 30,
+      status: 'success',
+      provider: 'gemini-free-tier',
+      mode: 'chat',
+    });
+    assert.equal(usageWriteRes.status, 200);
+    assert.equal(usageWriteRes.data.log.userLabel, 'viewer.staff@example.com');
+
+    // 5. Editor authorized image search & AI product image generation (with Gemini primary->fallback)
+    const searchRes = await reqJson('/api/products/search-image', 'POST', 'test-token-editor-role-0003', {
+      name: 'Deye 10kW',
+      brand: 'Deye',
+      category: 'inverters',
+    });
+    assert.equal(searchRes.status, 200);
+    assert.equal(searchRes.data.ok, true);
+    assert.ok(Array.isArray(searchRes.data.candidates) && searchRes.data.candidates.length > 0);
+
+    const genImgRes = await reqJson('/api/ai/generate-product-image', 'POST', 'test-token-editor-role-0003', {
+      name: 'Deye 10kW Hybrid',
+      brand: 'Deye',
+      category: 'inverters',
+    });
+    assert.equal(genImgRes.status, 200);
+    assert.ok(String(genImgRes.data.imageUrl || '').startsWith('data:image/jpeg;base64,'));
+    assert.equal(genImgRes.data.provider, 'gemini+pollinations-flux');
+
+    // 6. Admin authorized log reads & financial consultant with Gemini fallback chain verification
+    const adminLogsRes = await reqJson('/api/ai/logs', 'GET', 'test-token-admin-role-0004');
+    assert.equal(adminLogsRes.status, 200);
+    assert.ok(Array.isArray(adminLogsRes.data.logs));
+
+    const adminUsageRes = await reqJson('/api/ai/usage-logs', 'GET', 'test-token-admin-role-0004');
+    assert.equal(adminUsageRes.status, 200);
+    assert.ok(Array.isArray(adminUsageRes.data.logs));
+
+    geminiCalledModels.length = 0;
+    const finRes = await reqJson('/api/ai/financial-consultant', 'POST', 'test-token-admin-role-0004', {
+      focusArea: 'all',
+      currency: 'ILS',
+      metrics: { totalRevenueIls: 50000, netCashFlowIls: 12000 },
+    });
+    assert.equal(finRes.status, 200);
+    assert.equal(finRes.data.modelUsed, 'gemini-fallback-test-model');
+    assert.deepEqual(geminiCalledModels, ['gemini-primary-test-model', 'gemini-fallback-test-model']);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    globalThis.fetch = originalFetch;
+    if (prevDisableListen === undefined) delete process.env.RAWAFID_DISABLE_AUTO_LISTEN;
+    else process.env.RAWAFID_DISABLE_AUTO_LISTEN = prevDisableListen;
+    if (prevGeminiKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = prevGeminiKey;
+    if (prevGeminiModel === undefined) delete process.env.GEMINI_MODEL;
+    else process.env.GEMINI_MODEL = prevGeminiModel;
+    if (prevGeminiFallbacks === undefined) delete process.env.GEMINI_FALLBACK_MODELS;
+    else process.env.GEMINI_FALLBACK_MODELS = prevGeminiFallbacks;
+    restoreCacheFiles(cacheSnaps);
+  }
+});
+
+test('Vercel serverless handlers enforce Firebase auth & RBAC and sanitize /api/health', async () => {
+  const prevGeminiKey = process.env.GEMINI_API_KEY;
+  const originalFetch = globalThis.fetch;
+  process.env.GEMINI_API_KEY = 'AIzaSyTestFakeCredentialTokenForUnitSuite1234';
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+
+    if (url.includes('identitytoolkit.googleapis.com/v1/accounts:lookup')) {
+      const parsed = JSON.parse(String(init?.body || '{}')) as { idToken?: string };
+      const spec = parsed.idToken ? TOKEN_USERS[parsed.idToken] : undefined;
+      if (!spec) {
+        return new Response(JSON.stringify({ error: { message: 'INVALID_ID_TOKEN' } }), { status: 400 });
+      }
+      return new Response(
+        JSON.stringify({
+          users: [
+            {
+              localId: `uid-${spec.role}`,
+              email: spec.email,
+              emailVerified: spec.emailVerified ?? true,
+              displayName: `Test ${spec.role}`,
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    if (url.includes('firestore.googleapis.com/v1/') && url.includes('/documents/user_directory/')) {
+      const encodedEmail = url.split('/documents/user_directory/')[1]?.split('?')[0] || '';
+      const targetEmail = decodeURIComponent(encodedEmail).toLowerCase();
+      const matched = Object.values(TOKEN_USERS).find((u) => u.email.toLowerCase() === targetEmail);
+      return new Response(
+        JSON.stringify({ fields: { role: { stringValue: matched?.role || 'user' }, status: { stringValue: 'active' } } }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    if (url.includes('api.openverse.org/')) {
+      return new Response(
+        JSON.stringify({
+          results: [{ url: 'https://images.example.com/panel.jpg', thumbnail: 'https://images.example.com/panel-t.jpg', width: 800 }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    if (url.includes('commons.wikimedia.org/')) {
+      return new Response(JSON.stringify({ query: { pages: {} } }), { status: 200 });
+    }
+
+    if (url.includes('image.pollinations.ai/')) {
+      return new Response(new Uint8Array([0xff, 0xd8, 0xff, 0xe0]), {
+        status: 200,
+        headers: { 'Content-Type': 'image/jpeg' },
+      });
+    }
+
+    if (url.includes('generativelanguage.googleapis.com/')) {
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      englishPhotoPrompt: 'clean studio photo of solar panel',
+                      suggestedSpecsAr: 'لوح شمسي أحادي البلورة',
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    throw new Error(`Unexpected external fetch in Vercel test: ${url}`);
+  }) as typeof globalThis.fetch;
+
+  try {
+    // Health handler hides keySource
+    const healthRes = createMockVercelRes();
+    vercelHealthHandler({}, healthRes);
+    assert.equal(healthRes.statusCode, 200);
+    assert.equal(healthRes.body.ok, true);
+    assert.equal('keySource' in (healthRes.body.aiMonitor || {}), false);
+
+    // Search image: 401 unauthenticated, 403 viewer, 200 editor
+    const s401 = createMockVercelRes();
+    await vercelSearchImageHandler({ method: 'POST', headers: {}, body: { name: 'Jinko 620W' } }, s401);
+    assert.equal(s401.statusCode, 401);
+
+    const s403 = createMockVercelRes();
+    await vercelSearchImageHandler(
+      { method: 'POST', headers: { authorization: 'Bearer test-token-viewer-role-0002' }, body: { name: 'Jinko 620W' } },
+      s403
+    );
+    assert.equal(s403.statusCode, 403);
+
+    const s200 = createMockVercelRes();
+    await vercelSearchImageHandler(
+      { method: 'POST', headers: { authorization: 'Bearer test-token-editor-role-0003' }, body: { name: 'Jinko 620W' } },
+      s200
+    );
+    assert.equal(s200.statusCode, 200);
+    assert.equal(s200.body.ok, true);
+
+    // Generate product image: 401 unauthenticated, 403 viewer, 200 editor
+    const g401 = createMockVercelRes();
+    await vercelGenerateProductImageHandler({ method: 'POST', headers: {}, body: { name: 'Jinko 620W' } }, g401);
+    assert.equal(g401.statusCode, 401);
+
+    const g403 = createMockVercelRes();
+    await vercelGenerateProductImageHandler(
+      { method: 'POST', headers: { authorization: 'Bearer test-token-viewer-role-0002' }, body: { name: 'Jinko 620W' } },
+      g403
+    );
+    assert.equal(g403.statusCode, 403);
+
+    const g200 = createMockVercelRes();
+    await vercelGenerateProductImageHandler(
+      { method: 'POST', headers: { authorization: 'Bearer test-token-editor-role-0003' }, body: { name: 'Jinko 620W', category: 'panels' } },
+      g200
+    );
+    assert.equal(g200.statusCode, 200);
+    assert.ok(String(g200.body.imageUrl || '').startsWith('data:image/jpeg;base64,'));
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (prevGeminiKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = prevGeminiKey;
+  }
+});
+
 
 

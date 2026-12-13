@@ -15,7 +15,11 @@ import {
   localFallback,
   recordGuardBlockedInMonitor,
   resolveGeminiApiKey,
+  resolveGeminiModelChain,
+  resolveGeminiPrimaryModel,
   resolveGroqApiKey,
+  resolveGroqEndpoint,
+  resolveGroqModel,
   resolveOpenAiChatEndpoint,
 } from './server/energyConsultant.js';
 import {
@@ -165,6 +169,34 @@ function getGeminiClient(): GoogleGenAI {
       },
     },
   });
+}
+
+function sanitizeHealthMonitor(snapshot: ReturnType<typeof getEnergyConsultantMonitorSnapshot>) {
+  return {
+    startedAtIso: snapshot.startedAtIso,
+    totalRequests: snapshot.totalRequests,
+    geminiSuccessCount: snapshot.geminiSuccessCount,
+    groqSuccessCount: snapshot.groqSuccessCount,
+    cacheHitCount: snapshot.cacheHitCount,
+    fallbackCount: snapshot.fallbackCount,
+    guardBlockedCount: snapshot.guardBlockedCount,
+    cacheEntries: snapshot.cacheEntries,
+    fallbackEnabled: snapshot.fallbackEnabled,
+    cacheEnabled: snapshot.cacheEnabled,
+    keyLoaded: snapshot.keyLoaded,
+    groqKeyLoaded: snapshot.groqKeyLoaded,
+    configuredProvider: snapshot.configuredProvider,
+    plannedModels: snapshot.plannedModels,
+    errorsByCategory: snapshot.errorsByCategory,
+    lastError: snapshot.lastError
+      ? {
+          timestampIso: snapshot.lastError.timestampIso,
+          category: snapshot.lastError.category,
+          httpStatus: snapshot.lastError.httpStatus,
+          model: snapshot.lastError.model,
+        }
+      : null,
+  };
 }
 
 const CATEGORY_PHOTO_HINTS: Record<string, { subject: string; arSpecs: string }> = {
@@ -1274,14 +1306,14 @@ function sanitizePublicPayloadServer(raw: any): Record<string, unknown> | null {
   };
 }
 
-async function startServer() {
+export function createApiApp() {
   const app = express();
   app.use(express.json({ limit: '5mb' }));
 
   app.get('/api/health', (_req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     const mail = getEmailDeliveryStatus();
-    const aiMonitor = getEnergyConsultantMonitorSnapshot();
+    const aiMonitor = sanitizeHealthMonitor(getEnergyConsultantMonitorSnapshot());
     res.json({
       ok: true,
       service: 'rawafid-erp',
@@ -1301,12 +1333,30 @@ async function startServer() {
     });
   });
 
-  app.get('/api/ai/logs', (_req: Request, res: Response) => {
+  app.get('/api/ai/logs', async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    const actor = await resolveApiActor(req);
+    if (!actor.authenticated) {
+      res.status(401).json({ ok: false, error: actor.error || 'المصادقة مطلوبة لعرض سجلات الذكاء الاصطناعي.' });
+      return;
+    }
+    if (!hasRoleAtLeast(actor.role, 'admin')) {
+      res.status(403).json({ ok: false, error: 'عرض سجلات الذكاء الاصطناعي مقتصر على المدراء.' });
+      return;
+    }
     res.json({ ok: true, logs: readPersistedAiLogs() });
   });
 
-  app.post('/api/ai/logs', (req: Request, res: Response) => {
+  app.post('/api/ai/logs', async (req: Request, res: Response) => {
+    const actor = await resolveApiActor(req);
+    if (!actor.authenticated) {
+      res.status(401).json({ ok: false, error: actor.error || 'المصادقة مطلوبة لتسجيل أحداث الذكاء الاصطناعي.' });
+      return;
+    }
+    if (!hasRoleAtLeast(actor.role, 'viewer')) {
+      res.status(403).json({ ok: false, error: 'لا تملك صلاحية تسجيل أحداث الذكاء الاصطناعي.' });
+      return;
+    }
     const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, any>) : {};
     const provider = ['gemini', 'groq', 'local', 'cache', 'guard'].includes(body.provider)
       ? body.provider
@@ -1319,20 +1369,38 @@ async function startServer() {
       status,
       error: String(body.error || '').slice(0, 400),
       responseTime: Number(body.responseTime) || 0,
-      userId: String(body.userId || 'guest').slice(0, 120),
+      userId: actor.email || 'staff',
     });
     res.json({ ok: true, log: created });
   });
 
-  app.get('/api/ai/usage-logs', (_req: Request, res: Response) => {
+  app.get('/api/ai/usage-logs', async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    const actor = await resolveApiActor(req);
+    if (!actor.authenticated) {
+      res.status(401).json({ ok: false, error: actor.error || 'المصادقة مطلوبة لعرض سجلات الاستخدام.' });
+      return;
+    }
+    if (!hasRoleAtLeast(actor.role, 'admin')) {
+      res.status(403).json({ ok: false, error: 'عرض سجلات استخدام الذكاء الاصطناعي مقتصر على المدراء.' });
+      return;
+    }
     res.json({ ok: true, logs: readPersistedAiUsageLogs() });
   });
 
-  app.post('/api/ai/usage-logs', (req: Request, res: Response) => {
+  app.post('/api/ai/usage-logs', async (req: Request, res: Response) => {
+    const actor = await resolveApiActor(req);
+    if (!actor.authenticated) {
+      res.status(401).json({ ok: false, error: actor.error || 'المصادقة مطلوبة لتسجيل استخدام الذكاء الاصطناعي.' });
+      return;
+    }
+    if (!hasRoleAtLeast(actor.role, 'viewer')) {
+      res.status(403).json({ ok: false, error: 'لا تملك صلاحية تسجيل استخدام الذكاء الاصطناعي.' });
+      return;
+    }
     const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, any>) : {};
     const created = appendPersistedAiUsageLog({
-      userLabel: String(body.userLabel || 'guest').slice(0, 120),
+      userLabel: actor.email || 'staff',
       requestCount: Number(body.requestCount) || 1,
       charCount: Number(body.charCount) || 0,
       status: String(body.status || 'fallback'),
@@ -1344,9 +1412,18 @@ async function startServer() {
     res.json({ ok: true, log: created });
   });
 
-  app.get('/api/ai/knowledge-base', (_req: Request, res: Response) => {
+  app.get('/api/ai/knowledge-base', async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
-    res.json({ ok: true, articles: readPersistedSolarKb() });
+    const allArticles = readPersistedSolarKb();
+    const hasAuth = Boolean(req.headers?.authorization);
+    if (hasAuth) {
+      const actor = await resolveApiActor(req);
+      if (actor.authenticated && hasRoleAtLeast(actor.role, 'editor')) {
+        res.json({ ok: true, articles: allArticles });
+        return;
+      }
+    }
+    res.json({ ok: true, articles: allArticles.filter((a) => a.isPublished !== false) });
   });
 
   app.post('/api/ai/knowledge-base', async (req: Request, res: Response) => {
@@ -1588,6 +1665,16 @@ async function startServer() {
   });
 
   app.post('/api/products/search-image', async (req: Request, res: Response) => {
+    const actor = await resolveApiActor(req);
+    if (!actor.authenticated) {
+      res.status(401).json({ ok: false, error: actor.error || 'المصادقة مطلوبة للبحث عن صور المنتجات.' });
+      return;
+    }
+    if (!hasRoleAtLeast(actor.role, 'editor')) {
+      res.status(403).json({ ok: false, error: 'لا تملك صلاحية البحث عن صور المنتجات.' });
+      return;
+    }
+
     try {
       const name = typeof req.body?.name === 'string' ? sanitizePromptSegment(req.body.name) : '';
       const brand = typeof req.body?.brand === 'string' ? sanitizePromptSegment(req.body.brand) : '';
@@ -1645,6 +1732,16 @@ async function startServer() {
   });
 
   app.post('/api/ai/generate-product-image', async (req: Request, res: Response) => {
+    const actor = await resolveApiActor(req);
+    if (!actor.authenticated) {
+      res.status(401).json({ ok: false, error: actor.error || 'المصادقة مطلوبة لتوليد صور المنتجات.' });
+      return;
+    }
+    if (!hasRoleAtLeast(actor.role, 'editor')) {
+      res.status(403).json({ ok: false, error: 'لا تملك صلاحية توليد صور المنتجات بالذكاء الاصطناعي.' });
+      return;
+    }
+
     try {
       const rawName =
         typeof req.body?.name === 'string'
@@ -1665,7 +1762,7 @@ async function startServer() {
       }
 
       const clientIp = getClientIp(req);
-      const rateCheck = checkImageRateLimit(clientIp);
+      const rateCheck = checkImageRateLimit(actor.email || clientIp);
       if (!rateCheck.allowed) {
         res.status(429).json({
           error: rateCheck.reason || 'تم تجاوز الحد المسموح مؤقتاً، حاول بعد قليل.',
@@ -1690,53 +1787,58 @@ async function startServer() {
       let suggestedSpecs = specs || catHint.arSpecs;
       let usedGemini = false;
 
-      if (process.env.GEMINI_API_KEY) {
-        try {
-          const ai = getGeminiClient();
-          const geminiResp = await ai.models.generateContent({
-            model: 'gemini-4-hydrogen',
-            contents: [
-              'Create a concise English commercial studio photography prompt (max 35 words) and a concise 1-line Arabic technical summary for a solar/electrical warehouse product:',
-              `Name: ${name}`,
-              `Category: ${categoryKey}`,
-              brand ? `Brand: ${brand}` : '',
-              model ? `Model: ${model}` : '',
-              specs ? `Specs: ${specs}` : '',
-            ]
-              .filter(Boolean)
-              .join('\n'),
-            config: {
-              responseMimeType: 'application/json',
-              responseSchema: {
-                type: Type.OBJECT,
-                properties: {
-                  englishPhotoPrompt: {
-                    type: Type.STRING,
-                    description: 'Concise studio product photography prompt in English, no text overlays.',
-                  },
-                  suggestedSpecsAr: {
-                    type: Type.STRING,
-                    description: 'Short 1-line Arabic warehouse technical specification.',
-                  },
-                },
-                required: ['englishPhotoPrompt', 'suggestedSpecsAr'],
-              },
-            },
-          });
+      if (resolveGeminiApiKey()) {
+        const ai = getGeminiClient();
+        const promptContents = [
+          'Create a concise English commercial studio photography prompt (max 35 words) and a concise 1-line Arabic technical summary for a solar/electrical warehouse product:',
+          `Name: ${name}`,
+          `Category: ${categoryKey}`,
+          brand ? `Brand: ${brand}` : '',
+          model ? `Model: ${model}` : '',
+          specs ? `Specs: ${specs}` : '',
+        ]
+          .filter(Boolean)
+          .join('\n');
 
-          const parsed = JSON.parse(geminiResp.text || '{}') as {
-            englishPhotoPrompt?: string;
-            suggestedSpecsAr?: string;
-          };
-          if (parsed.englishPhotoPrompt && parsed.englishPhotoPrompt.trim().length > 10) {
-            studioPrompt = `${parsed.englishPhotoPrompt.trim()}, clean studio product photo on dark background, no text, no watermark`;
+        for (const modelName of resolveGeminiModelChain()) {
+          try {
+            const geminiResp = await ai.models.generateContent({
+              model: modelName,
+              contents: promptContents,
+              config: {
+                responseMimeType: 'application/json',
+                responseSchema: {
+                  type: Type.OBJECT,
+                  properties: {
+                    englishPhotoPrompt: {
+                      type: Type.STRING,
+                      description: 'Concise studio product photography prompt in English, no text overlays.',
+                    },
+                    suggestedSpecsAr: {
+                      type: Type.STRING,
+                      description: 'Short 1-line Arabic warehouse technical specification.',
+                    },
+                  },
+                  required: ['englishPhotoPrompt', 'suggestedSpecsAr'],
+                },
+              },
+            });
+
+            const parsed = JSON.parse(geminiResp.text || '{}') as {
+              englishPhotoPrompt?: string;
+              suggestedSpecsAr?: string;
+            };
+            if (parsed.englishPhotoPrompt && parsed.englishPhotoPrompt.trim().length > 10) {
+              studioPrompt = `${parsed.englishPhotoPrompt.trim()}, clean studio product photo on dark background, no text, no watermark`;
+            }
+            if (parsed.suggestedSpecsAr && parsed.suggestedSpecsAr.trim()) {
+              suggestedSpecs = parsed.suggestedSpecsAr.trim();
+            }
+            usedGemini = true;
+            break;
+          } catch (geminiErr) {
+            console.warn(`Gemini model (${modelName}) prompt enrichment skipped:`, geminiErr);
           }
-          if (parsed.suggestedSpecsAr && parsed.suggestedSpecsAr.trim()) {
-            suggestedSpecs = parsed.suggestedSpecsAr.trim();
-          }
-          usedGemini = true;
-        } catch (geminiErr) {
-          console.warn('Gemini prompt enrichment skipped, falling back to deterministic prompt:', geminiErr);
         }
       }
 
@@ -1771,6 +1873,15 @@ async function startServer() {
 
     if (guard.ok === false) {
       recordGuardBlockedInMonitor();
+      appendPersistedAiUsageLog({
+        userLabel: guard.usageMeta.userKey,
+        requestCount: guard.usageMeta.requestCountInHour || 1,
+        charCount: guard.usageMeta.charCount,
+        status: guard.status,
+        provider: 'guard',
+        mode: guard.usageMeta.mode,
+        errorReason: guard.status,
+      });
       if (guard.retryAfterSeconds) {
         res.setHeader('Retry-After', String(guard.retryAfterSeconds));
       }
@@ -1851,6 +1962,16 @@ async function startServer() {
         responseTime: elapsed,
         userId: guard.userKey,
       });
+      appendPersistedAiUsageLog({
+        userLabel: guard.userKey,
+        requestCount: guard.hourCount,
+        charCount: guard.charCount,
+        status: response.providerId === 'local-knowledge-engine' ? 'fallback' : 'success',
+        provider: response.cacheHit ? 'cache' : response.providerId,
+        mode: guard.mode,
+        systemType: calculatorContext?.systemType,
+        ...(response.fallbackErrorCode ? { errorReason: response.fallbackErrorCode } : {}),
+      });
 
       res.json({
         ...response,
@@ -1864,7 +1985,7 @@ async function startServer() {
           modelUsed:
             response.modelUsed ||
             (response.providerId === 'gemini-free-tier'
-              ? 'gemini-4-hydrogen'
+              ? resolveGeminiPrimaryModel()
               : response.providerId),
           mode: guard.mode,
           cacheHit: Boolean(response.cacheHit),
@@ -1879,6 +2000,16 @@ async function startServer() {
         error: err instanceof EnergyConsultantUpstreamError ? err.errorCategory : 'SERVER_FALLBACK',
         responseTime: elapsed,
         userId: guard.userKey,
+      });
+      appendPersistedAiUsageLog({
+        userLabel: guard.userKey,
+        requestCount: guard.hourCount,
+        charCount: guard.charCount,
+        status: 'fallback',
+        provider: 'local-knowledge-engine',
+        mode: guard.mode,
+        systemType: calculatorContext?.systemType,
+        errorReason: err instanceof EnergyConsultantUpstreamError ? err.errorCategory : 'SERVER_FALLBACK',
       });
       const fallback = localFallback(
         {
@@ -1931,27 +2062,49 @@ async function startServer() {
   });
 
   app.post('/api/ai/financial-consultant', async (req: Request, res: Response) => {
+    const actor = await resolveApiActor(req);
+    if (!actor.authenticated) {
+      res.status(401).json({ ok: false, error: actor.error || 'المصادقة مطلوبة للوصول إلى المستشار المالي الذكي.' });
+      return;
+    }
+    if (!hasRoleAtLeast(actor.role, 'admin')) {
+      const state = readInventoryApiState();
+      state.auditLogs.unshift(
+        buildSecurityOrUserAuditLog({
+          entityType: 'security',
+          entityId: 'api-ai-financial-consultant',
+          entityName: 'المستشار المالي الذكي (API)',
+          operationType: 'permission_denied',
+          reason: `محاولة وصول غير مصرح بها من الدور (${actor.role})`,
+          actor,
+        })
+      );
+      writeInventoryApiState(state);
+      res.status(403).json({ ok: false, error: 'تحليل البيانات المالية مقتصر على المدراء فقط.' });
+      return;
+    }
+
     try {
-      const geminiKey = isRealSecret(process.env.GEMINI_API_KEY)
-        ? process.env.GEMINI_API_KEY.trim()
-        : '';
+      const geminiKey = resolveGeminiApiKey();
       const openAiEndpoint = resolveOpenAiChatEndpoint(process.env.AI_CONSULTANT_API_URL);
       const openAiKey = isRealSecret(process.env.AI_CONSULTANT_API_KEY)
         ? process.env.AI_CONSULTANT_API_KEY.trim()
         : '';
       const openAiModel = process.env.AI_CONSULTANT_MODEL?.trim() || '';
       const hasOpenRouter = Boolean(openAiEndpoint && openAiKey && openAiModel);
+      const groqKey = resolveGroqApiKey();
+      const hasGroq = Boolean(groqKey);
 
-      if (!geminiKey && !hasOpenRouter) {
+      if (!geminiKey && !hasOpenRouter && !hasGroq) {
         res.status(503).json({
           error:
-            'خدمة الذكاء الاصطناعي غير مفعّلة حالياً على الخادم. يرجى ضبط مفتاح GEMINI_API_KEY المجاني أو مفاتيح OpenRouter في إعدادات الخادم لإتمام التحليل المالي الحقيقي.',
+            'خدمة الذكاء الاصطناعي غير مفعّلة حالياً على الخادم. يرجى ضبط مفاتيح الخدمة في إعدادات البيئة لإتمام التحليل المالي.',
         });
         return;
       }
 
       const ip = getClientIp(req);
-      const rate = checkConsultantRateLimit(ip);
+      const rate = checkConsultantRateLimit(actor.email || ip);
       if (!rate.allowed) {
         res.status(429).json({ error: rate.reason || 'يرجى الانتظار لحظة ثم المحاولة مجدداً.' });
         return;
@@ -2000,29 +2153,21 @@ async function startServer() {
         'قدّم أرقاماً ونسباً واقعية مستندة فقط إلى البيانات أعلاه، وقدم توصيات عملية قابلة للتنفيذ الفوري لتحسين هامش الربح والسيولة وضبط المخزون.',
       ].join('\n');
 
-      const preferredProvider = (process.env.AI_CONSULTANT_PROVIDER || 'auto').trim().toLowerCase();
-      const useOpenRouterFirst =
-        hasOpenRouter &&
-        (!geminiKey ||
-          preferredProvider === 'openrouter' ||
-          preferredProvider === 'openai-compatible' ||
-          preferredProvider === 'openai-compatible-free');
-
-      if (useOpenRouterFirst && openAiEndpoint && openAiKey && openAiModel) {
+      const invokeOpenAiCompat = async (endpoint: string, apiKey: string, modelName: string) => {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 16000);
         try {
-          const resp = await fetch(openAiEndpoint, {
+          const resp = await fetch(endpoint, {
             method: 'POST',
             signal: controller.signal,
             headers: {
               'Content-Type': 'application/json',
-              Authorization: `Bearer ${openAiKey}`,
+              Authorization: `Bearer ${apiKey}`,
               'HTTP-Referer': 'https://rawafid-energy.local',
               'X-Title': process.env.APP_COMPANY?.trim() || 'Al Rawafid Energy',
             },
             body: JSON.stringify({
-              model: openAiModel,
+              model: modelName,
               response_format: { type: 'json_object' },
               messages: [
                 {
@@ -2035,93 +2180,137 @@ async function startServer() {
             }),
           });
           if (!resp.ok) {
-            throw new Error(`OpenRouter HTTP ${resp.status}`);
+            throw new Error(`Upstream HTTP ${resp.status}`);
           }
           const jsonResp = (await resp.json()) as {
             choices?: Array<{ message?: { content?: string } }>;
           };
-          const parsed = extractJsonObject(jsonResp.choices?.[0]?.message?.content || '{}');
-          res.json({
-            ...parsed,
-            modelUsed: openAiModel,
-          });
-          return;
+          return {
+            ...extractJsonObject(jsonResp.choices?.[0]?.message?.content || '{}'),
+            modelUsed: modelName,
+          };
         } finally {
           clearTimeout(timer);
         }
+      };
+
+      const invokeGeminiFinancialChain = async () => {
+        const ai = getGeminiClient();
+        let lastErr: unknown = null;
+        for (const modelName of resolveGeminiModelChain()) {
+          try {
+            const response = await ai.models.generateContent({
+              model: modelName,
+              contents: promptText,
+              config: {
+                responseMimeType: 'application/json',
+                responseSchema: {
+                  type: Type.OBJECT,
+                  properties: {
+                    executiveSummary: {
+                      type: Type.STRING,
+                      description: 'ملخص تنفيذي موجز ودقيق عن الوضع المالي والتدفق النقدي الحالي بالعربية (2-3 جمل).',
+                    },
+                    cashFlowHealthScore: {
+                      type: Type.NUMBER,
+                      description: 'درجة من 0 إلى 100 تعكس قوة التدفق النقدي وتوازن السيولة والمخزون.',
+                    },
+                    cashFlowAssessment: {
+                      type: Type.STRING,
+                      description: 'قراءة تحليلية للتدفق النقدي والمصاريف والذمم والشيكات المعلقة بالعربية.',
+                    },
+                    profitMarginInsights: {
+                      type: Type.ARRAY,
+                      items: {
+                        type: Type.OBJECT,
+                        properties: {
+                          title: { type: Type.STRING },
+                          detail: { type: Type.STRING },
+                          estimatedImpact: { type: Type.STRING },
+                        },
+                        required: ['title', 'detail', 'estimatedImpact'],
+                      },
+                    },
+                    inventoryOptimization: {
+                      type: Type.ARRAY,
+                      items: {
+                        type: Type.OBJECT,
+                        properties: {
+                          itemOrCategory: { type: Type.STRING },
+                          action: { type: Type.STRING },
+                          reason: { type: Type.STRING },
+                        },
+                        required: ['itemOrCategory', 'action', 'reason'],
+                      },
+                    },
+                    sevenDayActionPlan: {
+                      type: Type.ARRAY,
+                      items: { type: Type.STRING },
+                    },
+                  },
+                  required: [
+                    'executiveSummary',
+                    'cashFlowHealthScore',
+                    'cashFlowAssessment',
+                    'profitMarginInsights',
+                    'inventoryOptimization',
+                    'sevenDayActionPlan',
+                  ],
+                },
+              },
+            });
+            const parsed = extractJsonObject(response.text || '{}');
+            return {
+              ...parsed,
+              modelUsed: modelName,
+            };
+          } catch (err) {
+            lastErr = err;
+            console.warn(`Gemini financial consultant model (${modelName}) failed, checking fallback...`);
+          }
+        }
+        throw lastErr || new Error('All configured Gemini models failed.');
+      };
+
+      const preferredProvider = (process.env.AI_CONSULTANT_PROVIDER || 'auto').trim().toLowerCase();
+      const useOpenRouterFirst =
+        hasOpenRouter &&
+        (!geminiKey ||
+          preferredProvider === 'openrouter' ||
+          preferredProvider === 'openai-compatible' ||
+          preferredProvider === 'openai-compatible-free');
+
+      const providerOrder: Array<() => Promise<Record<string, unknown>>> = [];
+      if (useOpenRouterFirst && openAiEndpoint && openAiKey && openAiModel) {
+        providerOrder.push(() => invokeOpenAiCompat(openAiEndpoint, openAiKey, openAiModel));
+      }
+      if (geminiKey) {
+        providerOrder.push(invokeGeminiFinancialChain);
+      }
+      if (!useOpenRouterFirst && hasOpenRouter && openAiEndpoint && openAiKey && openAiModel) {
+        providerOrder.push(() => invokeOpenAiCompat(openAiEndpoint, openAiKey, openAiModel));
+      }
+      if (hasGroq) {
+        providerOrder.push(() => invokeOpenAiCompat(resolveGroqEndpoint(), groqKey, resolveGroqModel()));
       }
 
-      const ai = getGeminiClient();
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: promptText,
-        config: {
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              executiveSummary: {
-                type: Type.STRING,
-                description: 'ملخص تنفيذي موجز ودقيق عن الوضع المالي والتدفق النقدي الحالي بالعربية (2-3 جمل).',
-              },
-              cashFlowHealthScore: {
-                type: Type.NUMBER,
-                description: 'درجة من 0 إلى 100 تعكس قوة التدفق النقدي وتوازن السيولة والمخزون.',
-              },
-              cashFlowAssessment: {
-                type: Type.STRING,
-                description: 'قراءة تحليلية للتدفق النقدي والمصاريف والذمم والشيكات المعلقة بالعربية.',
-              },
-              profitMarginInsights: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    title: { type: Type.STRING },
-                    detail: { type: Type.STRING },
-                    estimatedImpact: { type: Type.STRING },
-                  },
-                  required: ['title', 'detail', 'estimatedImpact'],
-                },
-              },
-              inventoryOptimization: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    itemOrCategory: { type: Type.STRING },
-                    action: { type: Type.STRING },
-                    reason: { type: Type.STRING },
-                  },
-                  required: ['itemOrCategory', 'action', 'reason'],
-                },
-              },
-              sevenDayActionPlan: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING },
-              },
-            },
-            required: [
-              'executiveSummary',
-              'cashFlowHealthScore',
-              'cashFlowAssessment',
-              'profitMarginInsights',
-              'inventoryOptimization',
-              'sevenDayActionPlan',
-            ],
-          },
-        },
-      });
+      for (const attempt of providerOrder) {
+        try {
+          const resultPayload = await attempt();
+          res.json(resultPayload);
+          return;
+        } catch {
+          // Try next configured provider in fallback chain
+        }
+      }
 
-      const parsed = extractJsonObject(response.text || '{}');
-      res.json({
-        ...parsed,
-        modelUsed: 'gemini-4-hydrogen (مجاني)',
+      res.status(502).json({
+        error: 'تعذر إتمام التحليل المالي عبر مزودي الذكاء الاصطناعي حالياً. يرجى المحاولة بعد قليل.',
       });
     } catch (err: any) {
-      console.error('AI financial consultant error:', err);
+      console.error('AI financial consultant error:', err?.message || err);
       res.status(500).json({
-        error: err?.message || 'حدث خطأ أثناء تحليل البيانات المالية عبر الذكاء الاصطناعي.',
+        error: 'حدث خطأ أثناء تحليل البيانات المالية عبر الذكاء الاصطناعي.',
       });
     }
   });
@@ -2166,7 +2355,16 @@ async function startServer() {
     res.send(buf);
   });
 
-  app.get('/api/suppliers', (_req: Request, res: Response) => {
+  app.get('/api/suppliers', async (req: Request, res: Response) => {
+    const actor = await resolveApiActor(req);
+    if (!actor.authenticated) {
+      res.status(401).json({ ok: false, error: actor.error || 'يرجى تمرير رمز مصادقة Firebase صالح أولاً.' });
+      return;
+    }
+    if (!hasRoleAtLeast(actor.role, 'viewer')) {
+      res.status(403).json({ ok: false, error: 'لا تملك صلاحية عرض بيانات الموردين.' });
+      return;
+    }
     const state = readInventoryApiState();
     const suppliersWithSummary = state.suppliers.map((sup) => {
       const linked = state.products.filter(
@@ -2336,7 +2534,16 @@ async function startServer() {
     res.json({ ok: true, deletedId: target.id });
   });
 
-  app.get('/api/products', (req: Request, res: Response) => {
+  app.get('/api/products', async (req: Request, res: Response) => {
+    const actor = await resolveApiActor(req);
+    if (!actor.authenticated) {
+      res.status(401).json({ ok: false, error: actor.error || 'يرجى تمرير رمز مصادقة Firebase صالح أولاً.' });
+      return;
+    }
+    if (!hasRoleAtLeast(actor.role, 'viewer')) {
+      res.status(403).json({ ok: false, error: 'لا تملك صلاحية عرض كتالوج المنتجات الداخلي.' });
+      return;
+    }
     const state = readInventoryApiState();
     const supplierId = String(req.query.supplierId || '').trim();
     const category = String(req.query.category || '').trim();
@@ -2588,7 +2795,16 @@ async function startServer() {
     res.json({ ok: true, deletedId: target.id });
   });
 
-  app.get('/api/products/:id/price-history', (req: Request, res: Response) => {
+  app.get('/api/products/:id/price-history', async (req: Request, res: Response) => {
+    const actor = await resolveApiActor(req);
+    if (!actor.authenticated) {
+      res.status(401).json({ ok: false, error: actor.error || 'يرجى تمرير رمز مصادقة Firebase صالح أولاً.' });
+      return;
+    }
+    if (!hasRoleAtLeast(actor.role, 'viewer')) {
+      res.status(403).json({ ok: false, error: 'لا تملك صلاحية عرض سجل أسعار المنتج.' });
+      return;
+    }
     const state = readInventoryApiState();
     const history = state.auditLogs.filter(
       (l) => l.entityId === req.params.id && l.operationType === 'price_change'
@@ -2812,6 +3028,12 @@ async function startServer() {
     res.json({ ok: true, logs });
   });
 
+  return app;
+}
+
+export async function startServer() {
+  const app = createApiApp();
+
   if (!isProduction) {
     app.use((req: Request, res: Response, next) => {
       if (req.path === '/' || req.path.endsWith('.html')) {
@@ -2838,7 +3060,12 @@ async function startServer() {
   });
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start Rawafid ERP server:', err);
-  process.exit(1);
-});
+const isDirectEntry =
+  typeof process.argv[1] === 'string' && path.resolve(process.argv[1]) === __filename;
+
+if (isDirectEntry && process.env.RAWAFID_DISABLE_AUTO_LISTEN !== 'true') {
+  startServer().catch((err) => {
+    console.error('Failed to start Rawafid ERP server:', err);
+    process.exit(1);
+  });
+}

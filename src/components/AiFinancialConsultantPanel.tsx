@@ -21,6 +21,7 @@ import {
   TechnicianPayroll,
 } from '../types';
 import { useAppSettings } from '../contexts/SettingsContext';
+import { getFirebaseAuthHeaders } from '../firebase';
 import { formatMoney as formatMoneyWithSettings, resolveCurrencySettings } from '../utils/settings';
 
 interface FinancialConsultantInsight {
@@ -166,9 +167,15 @@ export const AiFinancialConsultantPanel: React.FC<AiFinancialConsultantPanelProp
         amount: j.amount,
       }));
 
+      const authHeaders = await getFirebaseAuthHeaders();
+      if (!authHeaders.Authorization) {
+        setError('يرجى تسجيل الدخول بحساب إداري موثق لاستخدام المستشار المالي الذكي.');
+        return;
+      }
+
       const resp = await fetch('/api/ai/financial-consultant', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify({
           focusArea,
           currency: displaySettings.officialCurrency,

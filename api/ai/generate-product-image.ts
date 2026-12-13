@@ -1,6 +1,38 @@
 import { Buffer } from 'node:buffer';
 import process from 'node:process';
 import { GoogleGenAI, Type } from '@google/genai';
+import { hasRoleAtLeast, verifyFirebaseRequestActor } from '../../server/firebaseAuthGuard.js';
+import { resolveGeminiApiKey, resolveGeminiModelChain } from '../../server/energyConsultant.js';
+
+const DAILY_IMAGE_LIMIT = 30;
+const imageRateMap = new Map<string, { day: string; count: number; lastAt: number }>();
+
+function checkVercelImageRateLimit(actorKey: string): { allowed: boolean; remaining: number; reason?: string } {
+  const today = new Date().toISOString().split('T')[0];
+  const now = Date.now();
+  const prev = imageRateMap.get(actorKey);
+  if (!prev || prev.day !== today) {
+    imageRateMap.set(actorKey, { day: today, count: 1, lastAt: now });
+    return { allowed: true, remaining: DAILY_IMAGE_LIMIT - 1 };
+  }
+  if (now - prev.lastAt < 2500) {
+    return {
+      allowed: false,
+      remaining: Math.max(0, DAILY_IMAGE_LIMIT - prev.count),
+      reason: 'يرجى الانتظار بضع ثوانٍ بين كل طلب توليد صورة وآخر.',
+    };
+  }
+  if (prev.count >= DAILY_IMAGE_LIMIT) {
+    return {
+      allowed: false,
+      remaining: 0,
+      reason: `تم الوصول للحد اليومي المجاني (${DAILY_IMAGE_LIMIT} صورة يومياً).`,
+    };
+  }
+  prev.count += 1;
+  prev.lastAt = now;
+  return { allowed: true, remaining: DAILY_IMAGE_LIMIT - prev.count };
+}
 
 const CATEGORY_PHOTO_HINTS: Record<string, { subject: string; arSpecs: string }> = {
   panels: {
@@ -52,6 +84,16 @@ export default async function handler(req: any, res: any) {
     return;
   }
 
+  const actor = await verifyFirebaseRequestActor(req);
+  if (!actor.authenticated) {
+    res.status(401).json({ error: actor.error || 'المصادقة مطلوبة لتوليد صور المنتجات.' });
+    return;
+  }
+  if (!hasRoleAtLeast(actor.role, 'editor')) {
+    res.status(403).json({ error: 'لا تملك صلاحية توليد صور المنتجات بالذكاء الاصطناعي.' });
+    return;
+  }
+
   try {
     const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body || {};
     const rawName = typeof body.name === 'string' ? body.name : typeof body.productName === 'string' ? body.productName : '';
@@ -64,6 +106,15 @@ export default async function handler(req: any, res: any) {
 
     if (!name) {
       res.status(400).json({ error: 'يرجى كتابة اسم الصنف أولاً لتوليد صورة مناسبة.' });
+      return;
+    }
+
+    const rateCheck = checkVercelImageRateLimit(actor.email || 'staff');
+    if (!rateCheck.allowed) {
+      res.status(429).json({
+        error: rateCheck.reason || 'تم تجاوز الحد المسموح مؤقتاً، حاول بعد قليل.',
+        remaining: rateCheck.remaining,
+      });
       return;
     }
 
@@ -82,54 +133,60 @@ export default async function handler(req: any, res: any) {
 
     let suggestedSpecs = specs || catHint.arSpecs;
     let usedGemini = false;
+    const geminiApiKey = resolveGeminiApiKey();
 
-    if (process.env.GEMINI_API_KEY?.trim()) {
-      try {
-        const ai = new GoogleGenAI({
-          apiKey: process.env.GEMINI_API_KEY.trim(),
-          httpOptions: {
-            headers: {
-              'User-Agent': 'aistudio-build',
-            },
+    if (geminiApiKey) {
+      const ai = new GoogleGenAI({
+        apiKey: geminiApiKey,
+        httpOptions: {
+          headers: {
+            'User-Agent': 'aistudio-build',
           },
-        });
-        const geminiResp = await ai.models.generateContent({
-          model: 'gemini-4-hydrogen',
-          contents: [
-            'Create a concise English commercial studio photography prompt (max 35 words) and a concise 1-line Arabic technical summary for a solar/electrical warehouse product:',
-            `Name: ${name}`,
-            `Category: ${categoryKey}`,
-            brand ? `Brand: ${brand}` : '',
-            model ? `Model: ${model}` : '',
-            specs ? `Specs: ${specs}` : '',
-          ]
-            .filter(Boolean)
-            .join('\n'),
-          config: {
-            responseMimeType: 'application/json',
-            responseSchema: {
-              type: Type.OBJECT,
-              properties: {
-                englishPhotoPrompt: { type: Type.STRING },
-                suggestedSpecsAr: { type: Type.STRING },
+        },
+      });
+      const promptBody = [
+        'Create a concise English commercial studio photography prompt (max 35 words) and a concise 1-line Arabic technical summary for a solar/electrical warehouse product:',
+        `Name: ${name}`,
+        `Category: ${categoryKey}`,
+        brand ? `Brand: ${brand}` : '',
+        model ? `Model: ${model}` : '',
+        specs ? `Specs: ${specs}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      for (const modelName of resolveGeminiModelChain()) {
+        try {
+          const geminiResp = await ai.models.generateContent({
+            model: modelName,
+            contents: promptBody,
+            config: {
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  englishPhotoPrompt: { type: Type.STRING },
+                  suggestedSpecsAr: { type: Type.STRING },
+                },
+                required: ['englishPhotoPrompt', 'suggestedSpecsAr'],
               },
-              required: ['englishPhotoPrompt', 'suggestedSpecsAr'],
             },
-          },
-        });
-        const parsed = JSON.parse(geminiResp.text || '{}') as {
-          englishPhotoPrompt?: string;
-          suggestedSpecsAr?: string;
-        };
-        if (parsed.englishPhotoPrompt && parsed.englishPhotoPrompt.trim().length > 10) {
-          studioPrompt = `${parsed.englishPhotoPrompt.trim()}, clean studio product photo on dark background, no text, no watermark`;
+          });
+          const parsed = JSON.parse(geminiResp.text || '{}') as {
+            englishPhotoPrompt?: string;
+            suggestedSpecsAr?: string;
+          };
+          if (parsed.englishPhotoPrompt && parsed.englishPhotoPrompt.trim().length > 10) {
+            studioPrompt = `${parsed.englishPhotoPrompt.trim()}, clean studio product photo on dark background, no text, no watermark`;
+          }
+          if (parsed.suggestedSpecsAr && parsed.suggestedSpecsAr.trim()) {
+            suggestedSpecs = parsed.suggestedSpecsAr.trim();
+          }
+          usedGemini = true;
+          break;
+        } catch {
+          // Try next configured Gemini model or fall back to deterministic prompt
         }
-        if (parsed.suggestedSpecsAr && parsed.suggestedSpecsAr.trim()) {
-          suggestedSpecs = parsed.suggestedSpecsAr.trim();
-        }
-        usedGemini = true;
-      } catch {
-        // Fallback to deterministic prompt
       }
     }
 

@@ -24,6 +24,7 @@ import {
   sanitizeImageUrl,
 } from '../utils/imageCompress';
 import { getCategoryFallbackImage } from '../utils/productThumbnails';
+import { getFirebaseAuthHeaders } from '../firebase';
 
 export interface ProductImageCandidate {
   url: string;
@@ -110,22 +111,25 @@ export async function searchProductImagesOnline(params: {
   category?: ProductCategory | string;
 }): Promise<ProductImageCandidate[]> {
   try {
-    const resp = await fetch('/api/products/search-image', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name: params.name || '',
-        brand: params.brand || '',
-        model: params.model || '',
-        category: params.category || 'accessories',
-      }),
-    });
-    if (resp.ok) {
-      const data = (await resp.json()) as { candidates?: ProductImageCandidate[] };
-      const list = Array.isArray(data.candidates)
-        ? data.candidates.filter((c) => c && isSafeImageUrl(c.url))
-        : [];
-      if (list.length > 0) return list;
+    const authHeaders = await getFirebaseAuthHeaders();
+    if (authHeaders.Authorization) {
+      const resp = await fetch('/api/products/search-image', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
+        body: JSON.stringify({
+          name: params.name || '',
+          brand: params.brand || '',
+          model: params.model || '',
+          category: params.category || 'accessories',
+        }),
+      });
+      if (resp.ok) {
+        const data = (await resp.json()) as { candidates?: ProductImageCandidate[] };
+        const list = Array.isArray(data.candidates)
+          ? data.candidates.filter((c) => c && isSafeImageUrl(c.url))
+          : [];
+        if (list.length > 0) return list;
+      }
     }
   } catch {
     // Fallback to direct Wikimedia CORS query below
@@ -292,9 +296,17 @@ export const ProductImageManager: React.FC<ProductImageManagerProps> = ({
     setGeneratingAi(true);
     setStatusMsg(null);
     try {
+      const authHeaders = await getFirebaseAuthHeaders();
+      if (!authHeaders.Authorization) {
+        setStatusMsg({
+          type: 'err',
+          text: 'يرجى تسجيل الدخول بحساب مخوّل لتوليد صور المنتجات بالذكاء الاصطناعي.',
+        });
+        return;
+      }
       const resp = await fetch('/api/ai/generate-product-image', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify({
           name: name.trim(),
           category,
