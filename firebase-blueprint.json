@@ -200,12 +200,36 @@
         "production": { "type": "object" },
         "profitRules": { "type": "object" },
         "coefficients": { "type": "object" },
+        "presetRules": { "type": "object", "description": "Admin-configurable capacity preset templates and DC/AC bounds" },
         "updatedAtIso": { "type": "string" },
         "updatedBy": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "workspaceId", "defaultKwhPrice", "defaultPanelWattage", "createdAt", "updatedAt"]
+    },
+    "ErpOptionTemplate": {
+      "title": "ErpOptionTemplate",
+      "description": "Reusable solar system option template saved from the multi-system configurator",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "workspaceId": { "type": "string" },
+        "name": { "type": "string" },
+        "nameEn": { "type": "string" },
+        "description": { "type": "string" },
+        "systemType": { "type": "string", "enum": ["On-Grid", "Hybrid", "Off-Grid"] },
+        "phaseType": { "type": "string", "enum": ["1-Phase", "3-Phase"] },
+        "capacityKw": { "type": "number" },
+        "offerSnapshot": { "type": "object" },
+        "tags": { "type": "array" },
+        "createdBy": { "type": "string" },
+        "createdAtIso": { "type": "string" },
+        "updatedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "workspaceId", "name", "offerSnapshot", "createdAt", "updatedAt"]
     },
     "AiUsageLog": {
       "title": "AiUsageLog",
@@ -478,9 +502,13 @@
       "schema": { "$ref": "#/entities/ErpFinancialRecord" },
       "description": "Contract wizard templates"
     },
+    "/erp_option_templates/{docId}": {
+      "schema": { "$ref": "#/entities/ErpOptionTemplate" },
+      "description": "Reusable solar system option templates"
+    },
     "/EnergySettings/{docId}": {
       "schema": { "$ref": "#/entities/EnergySettings" },
-      "description": "Smart Energy Center configuration database (tariffs, panels, inverters, HV/LV batteries, production, margins)"
+      "description": "Smart Energy Center configuration database (tariffs, panels, inverters, HV/LV batteries, production, margins, preset rules)"
     },
     "/ai_usage_logs/{logId}": {
       "schema": { "$ref": "#/entities/AiUsageLog" },

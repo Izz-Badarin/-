@@ -8,6 +8,7 @@ import {
   OfficialCurrencyCode,
   PricingCategoryKey,
   PricingMethod,
+  Product,
   UserRole,
 } from '../types';
 import { useAppSettings } from '../contexts/SettingsContext';
@@ -17,6 +18,7 @@ import { THEME_OPTIONS } from './Navbar';
 import { RawafidLogo, OFFICIAL_LOGO_PATH } from './RawafidLogo';
 import { DEFAULT_PUBLIC_OFFICES } from '../services/publicCatalogSync';
 import { EnergySettingsPanel } from './EnergySettingsPanel';
+import { PresetRulesEditor } from './settings/PresetRulesEditor';
 import { DEFAULT_ENERGY_SETTINGS } from '../services/energySettingsService';
 import {
   DEFAULT_COMPANY_PRICING_SETTINGS,
@@ -87,6 +89,7 @@ interface SettingsViewProps {
   ) => Promise<void>;
   energySettings?: EnergySettings;
   onSaveEnergySettings?: (next: EnergySettings) => Promise<void> | void;
+  products?: Product[];
 }
 
 const RESTORE_SCOPE_LABELS: Record<BackupRestoreScope, string> = {
@@ -109,6 +112,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onRestoreBackupSnapshot,
   energySettings,
   onSaveEnergySettings,
+  products = [],
 }) => {
   const { settings, updateSettings, resetSettings } = useAppSettings();
   const { profile, logout } = useAuth();
@@ -1199,9 +1203,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
 
         {/* 4.5. Smart Energy Center Configuration (EnergySettings) */}
-        <div className="lg:col-span-2">
+        <div className="lg:col-span-2 space-y-4">
           <EnergySettingsPanel
             energySettings={energySettings || DEFAULT_ENERGY_SETTINGS}
+            onSaveEnergySettings={onSaveEnergySettings || (() => {})}
+            canEdit={
+              profile?.role === 'super_admin' ||
+              profile?.role === 'admin' ||
+              Boolean(onSaveEnergySettings)
+            }
+          />
+          <PresetRulesEditor
+            energySettings={energySettings || DEFAULT_ENERGY_SETTINGS}
+            products={products}
             onSaveEnergySettings={onSaveEnergySettings || (() => {})}
             canEdit={
               profile?.role === 'super_admin' ||

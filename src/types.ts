@@ -93,7 +93,13 @@ export interface CompanyPricingSettings {
   installationRules: InstallationCalcRules;
 }
 
+export interface PricingRuleOverride {
+  method?: PricingMethod;
+  percent?: number;
+}
+
 export type QuotationApprovalStatus =
+  | 'not_required'
   | 'none'
   | 'pending_approval'
   | 'approved'
@@ -124,7 +130,7 @@ export interface PricingComplianceEvaluation {
 export interface CustomerRoiAssumptions {
   monthlyConsumptionKwh: number;
   electricityTariffIls: number;
-  monthlyBillIls: number;
+  monthlyBillIls?: number;
   systemKwp: number;
   regionPeakSunHours: number;
   systemLossPercent: number;
@@ -439,6 +445,77 @@ export interface QuotationExtraCharges {
   other?: number;
 }
 
+export type ComparisonBosCategory =
+  | 'dc_breakers'
+  | 'ac_breakers'
+  | 'distribution_boards'
+  | 'protection'
+  | 'cables'
+  | 'connectors'
+  | 'mounting'
+  | 'iron_metal'
+  | 'installation_materials'
+  | 'labor'
+  | 'transport'
+  | 'accessories';
+
+export interface ComparisonInverterEntry {
+  id: string;
+  productId?: string;
+  brand?: string;
+  model: string;
+  powerKw: number;
+  quantity: number;
+  unitPriceIls: number;
+  phase?: '1-Phase' | '3-Phase';
+}
+
+export interface ComparisonPanelEntry {
+  id: string;
+  productId?: string;
+  brand?: string;
+  model?: string;
+  powerW: number;
+  quantity: number;
+  unitPriceIls: number;
+}
+
+export type ComparisonComponentLockKey = 'inverter' | 'panels' | 'batteries' | 'bos';
+
+export type ValidationSeverity = 'valid' | 'warning' | 'invalid' | 'unverified';
+
+export interface OfferValidationIssue {
+  id: string;
+  severity: Exclude<ValidationSeverity, 'valid'>;
+  code:
+    | 'battery_voltage_mismatch'
+    | 'bms_required_missing'
+    | 'mppt_voltage_exceeded'
+    | 'dc_ac_ratio_out_of_range'
+    | 'parallel_not_supported'
+    | 'parallel_limit_exceeded'
+    | 'insufficient_stock'
+    | 'inactive_product'
+    | 'missing_specs'
+    | 'topology_mismatch'
+    | 'below_min_price';
+  component: 'inverter' | 'panels' | 'batteries' | 'bos' | 'pricing' | 'general';
+  messageAr: string;
+  messageEn: string;
+  productId?: string;
+}
+
+export interface OfferValidationReport {
+  status: ValidationSeverity;
+  issues: OfferValidationIssue[];
+  dcAcRatio: number;
+  totalInverterKw: number;
+  totalPvKwp: number;
+  totalBatteryKwh: number;
+  hasStockShortage: boolean;
+  checkedAtIso: string;
+}
+
 export interface ComparisonBatteryEntry {
   id: string;
   productId?: string;
@@ -455,6 +532,9 @@ export interface ComparisonExtraItem {
   productId?: string;
   name: string;
   category?: 'panels' | 'inverters' | 'batteries' | 'mounting' | 'breakers' | 'cables' | 'accessories' | 'service' | string;
+  bosCategory?: ComparisonBosCategory;
+  unit?: string;
+  isCustom?: boolean;
   quantity: number;
   unitPriceIls: number;
 }
@@ -516,12 +596,21 @@ export interface QuotationPricingBreakdown {
   profit: number;
   totalPrice: number;
   pricingMode?: QuotationPricingMode;
+  pricingMethod?: PricingMethod;
+  targetProfitPercent?: number;
+  appliedRuleSource?: PricingRuleSource;
+  marginPercent?: number;
+  markupPercent?: number;
 }
 
 export interface QuotationComparisonOffer {
   id: string;
   label: string;
   title: string;
+  technicalName?: string;
+  technicalNameEn?: string;
+  commercialName?: string;
+  isCommercialNameCustom?: boolean;
   systemType: 'On-Grid' | 'Hybrid' | 'Off-Grid';
   phaseType: '1-Phase' | '3-Phase';
   capacityKw: number;
@@ -531,6 +620,7 @@ export interface QuotationComparisonOffer {
   panelBrand: string;
   panelModel?: string;
   panelUnitPriceIls?: number;
+  panels?: ComparisonPanelEntry[];
   inverterProductId?: string;
   inverterBrand?: string;
   inverterModel?: string;
@@ -538,6 +628,7 @@ export interface QuotationComparisonOffer {
   inverterQty?: number;
   inverterUnitPriceIls?: number;
   inverterLabel: string;
+  inverters?: ComparisonInverterEntry[];
   batteryType?: 'High Voltage' | 'Low Voltage' | 'None';
   batteryProductId?: string;
   batteryBrand?: string;
@@ -572,6 +663,10 @@ export interface QuotationComparisonOffer {
   batteryCostPerKwhIls?: number;
   minSellingPriceIls?: number;
   costDeltaVsBaselineIls?: number;
+  priceDeltaVsBaselineIls?: number;
+  profitDeltaVsBaselineIls?: number;
+  kwhDeltaVsBaseline?: number;
+  kwpDeltaVsBaseline?: number;
   pricePerKwhIls?: number;
   warrantySummary: string;
   keySpecsSummary?: string;
@@ -583,6 +678,10 @@ export interface QuotationComparisonOffer {
   discountIls?: number;
   isRecommended?: boolean;
   notes?: string;
+  lockedComponents?: ComparisonComponentLockKey[];
+  presetSourceCapacityKw?: number;
+  presetAdjustmentNotice?: string;
+  validationReport?: OfferValidationReport;
 }
 
 export interface QuotationVersionRecord {
@@ -690,6 +789,7 @@ export interface SavedQuotation {
   customerPricingTier?: CustomerPricingTier;
   projectRulePercent?: number;
   projectRuleMethod?: PricingMethod;
+  projectPricingRule?: PricingRuleOverride;
   approvalStatus?: QuotationApprovalStatus;
   approvalRequestedBy?: string;
   approvalRequestedAt?: string;
@@ -746,6 +846,38 @@ export interface ProductVariant {
   specs?: string;
 }
 
+export interface ProductTechnicalSpecs {
+  // Panels
+  wattage?: number;
+  voc?: number;
+  vmp?: number;
+  isc?: number;
+  // Inverters
+  ratedPowerKw?: number;
+  phase?: '1-Phase' | '3-Phase';
+  supportedSystemTypes?: SmartSystemArchitecture[];
+  supportedBatteryVoltage?: BatteryVoltageClass | 'Any' | 'None';
+  mpptCount?: number;
+  maxPvVoltage?: number;
+  maxPanelsPerString?: number;
+  minDcAcRatio?: number;
+  maxDcAcRatio?: number;
+  parallelSupported?: boolean;
+  maxParallelUnits?: number;
+  // Batteries
+  capacityKwh?: number;
+  batteryVoltageClass?: BatteryVoltageClass;
+  nominalVoltageV?: number;
+  bmsRequired?: boolean;
+  minBatteryUnits?: number;
+  maxBatteryUnits?: number;
+  maxInverterKwSupported?: number;
+  // BOS / Protection / Cables
+  maxCurrentA?: number;
+  voltageRatingV?: number;
+  specVerificationStatus?: 'verified' | 'inferred' | 'unverified';
+}
+
 export interface Product {
   id: string;
   name: string;
@@ -787,6 +919,7 @@ export interface Product {
   barcode?: string;
   isPopular?: boolean;
   variants?: ProductVariant[];
+  technicalSpecs?: ProductTechnicalSpecs;
 }
 
 export interface ProjectMaterial {
@@ -962,6 +1095,49 @@ export interface EnergyCalculationCoefficients {
   annualTariffEscalationPercent: number;
 }
 
+export interface PresetCapacityRule {
+  capacityKw: number;
+  enabled: boolean;
+  defaultSystemType: SmartSystemArchitecture;
+  preferredPhase: '1-Phase' | '3-Phase';
+  targetDcAcRatio: number;
+  minDcAcRatio: number;
+  maxDcAcRatio: number;
+  defaultBatteryKwh: number;
+  allowBatteryFree: boolean;
+  preferredInverterBrand?: string;
+  preferredInverterProductId?: string;
+  preferredPanelProductId?: string;
+  preferredBatteryProductId?: string;
+  defaultIronMountingPerKwIls?: number;
+  defaultBreakersProtectionIls?: number;
+  defaultCablesPerPanelIls?: number;
+  defaultInstallationPerKwIls?: number;
+}
+
+export interface PresetRulesConfig {
+  capacities: PresetCapacityRule[];
+  globalMinDcAcRatio: number;
+  globalMaxDcAcRatio: number;
+  allowInverterStackingForPresets: boolean;
+  enforceInStockOnly: boolean;
+}
+
+export interface SavedOptionTemplateRecord {
+  id: string;
+  name: string;
+  nameEn?: string;
+  description?: string;
+  systemType: SmartSystemArchitecture;
+  phaseType: '1-Phase' | '3-Phase';
+  capacityKw: number;
+  offerSnapshot: QuotationComparisonOffer;
+  tags?: string[];
+  createdBy?: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
 export interface EnergySettings {
   id: string;
   workspaceId: string;
@@ -973,6 +1149,7 @@ export interface EnergySettings {
   production: EnergyProductionConfig;
   profitRules: EnergyProfitRules;
   coefficients: EnergyCalculationCoefficients;
+  presetRules?: PresetRulesConfig;
   updatedAtIso?: string;
   updatedBy?: string;
 }
@@ -1301,6 +1478,7 @@ export interface QuotationContractDraft {
   stringConfig?: string;
   accessoriesSummary?: string[];
   systemSpec?: QuotationSystemSpec;
+  comparisonOffer?: QuotationComparisonOffer;
   pricing?: QuotationPricingBreakdown;
   discount?: number;
   taxMode?: 'exclusive' | 'inclusive' | 'none';

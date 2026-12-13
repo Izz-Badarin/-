@@ -9,9 +9,11 @@ import {
   Product,
   ProductConnectionType,
   ProductStockAvailability,
+  ProductTechnicalSpecs,
   ProductVariant,
   Project,
   SavedContract,
+  SmartSystemArchitecture,
   Supplier,
 } from '../types';
 import {
@@ -51,6 +53,7 @@ import {
   computeReservedQtyByProductId,
   getProductAvailability,
 } from '../services/inventoryReservation';
+import { getEffectiveProductSpecs } from '../services/productSpecsMigration';
 import {
   downloadProductsExcelTemplate,
   exportProductsCatalogToXlsx,
@@ -314,6 +317,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     thumbnailUrl: '' as string | undefined,
     galleryImages: [] as string[],
     variants: [] as ProductVariant[],
+    technicalSpecs: {} as ProductTechnicalSpecs,
   });
 
   const effectiveReserved = useMemo(() => {
@@ -506,6 +510,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
       thumbnailUrl: undefined,
       galleryImages: [],
       variants: [],
+      technicalSpecs: { specVerificationStatus: 'unverified' },
     });
     setIsFormModalOpen(true);
   };
@@ -576,6 +581,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
       thumbnailUrl: prod.thumbnailUrl,
       galleryImages: Array.isArray(prod.galleryImages) ? prod.galleryImages : [],
       variants: Array.isArray(prod.variants) ? prod.variants : [],
+      technicalSpecs: getEffectiveProductSpecs(prod),
     });
     setIsFormModalOpen(true);
   };
@@ -639,6 +645,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
       thumbnailUrl: prod.thumbnailUrl,
       galleryImages: Array.isArray(prod.galleryImages) ? prod.galleryImages : [],
       variants: Array.isArray(prod.variants) ? prod.variants : [],
+      technicalSpecs: getEffectiveProductSpecs(prod),
     });
     setIsFormModalOpen(true);
   };
@@ -837,6 +844,10 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
         thumbnailUrl: formState.thumbnailUrl || undefined,
         galleryImages: cleanGallery,
         variants: cleanVariants.length > 0 ? cleanVariants : undefined,
+        technicalSpecs:
+          formState.technicalSpecs && Object.keys(formState.technicalSpecs).length > 0
+            ? { ...formState.technicalSpecs, specVerificationStatus: formState.technicalSpecs.specVerificationStatus || 'verified' }
+            : undefined,
       };
       onUpdateProduct(savedProduct, { reason: editReason.trim() || 'تحديث بيانات المنتج' });
     } else {
@@ -880,6 +891,10 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
         thumbnailUrl: formState.thumbnailUrl || undefined,
         galleryImages: cleanGallery,
         variants: cleanVariants.length > 0 ? cleanVariants : undefined,
+        technicalSpecs:
+          formState.technicalSpecs && Object.keys(formState.technicalSpecs).length > 0
+            ? { ...formState.technicalSpecs, specVerificationStatus: formState.technicalSpecs.specVerificationStatus || 'verified' }
+            : undefined,
       };
       onAddProduct(savedProduct, { reason: 'إضافة صنف جديد للمستودع' });
     }
@@ -2370,6 +2385,403 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                 />
               </div>
 
+              {/* Technical Compatibility Specs Editor */}
+              {(['panels', 'inverters', 'batteries', 'breakers', 'cables'].includes(formState.category)) && (
+                <details className="bg-slate-950/70 border border-sky-500/25 rounded-xl p-3 space-y-2.5">
+                  <summary className="cursor-pointer font-bold text-sky-300 text-xs flex items-center justify-between">
+                    <span>المواصفات الهندسية للتوافق (Technical Compatibility Specs)</span>
+                    <span className="text-[10px] text-slate-400">
+                      {formState.technicalSpecs?.specVerificationStatus === 'verified'
+                        ? 'مؤكدة'
+                        : formState.technicalSpecs?.specVerificationStatus === 'inferred'
+                          ? 'مستنتجة تلقائياً'
+                          : 'غير موثقة بالكامل'}
+                    </span>
+                  </summary>
+                  <div className="pt-2 grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+                    {formState.category === 'panels' && (
+                      <>
+                        <div>
+                          <label className="block text-slate-400 mb-1">القدرة (Watt)</label>
+                          <input
+                            type="number"
+                            value={formState.technicalSpecs?.wattage ?? ''}
+                            onChange={(e) =>
+                              setFormState({
+                                ...formState,
+                                technicalSpecs: {
+                                  ...formState.technicalSpecs,
+                                  wattage: e.target.value ? Number(e.target.value) : undefined,
+                                  specVerificationStatus: 'verified',
+                                },
+                              })
+                            }
+                            className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-white font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-slate-400 mb-1">Voc (V)</label>
+                          <input
+                            type="number"
+                            step="0.1"
+                            value={formState.technicalSpecs?.voc ?? ''}
+                            onChange={(e) =>
+                              setFormState({
+                                ...formState,
+                                technicalSpecs: {
+                                  ...formState.technicalSpecs,
+                                  voc: e.target.value ? Number(e.target.value) : undefined,
+                                  specVerificationStatus: 'verified',
+                                },
+                              })
+                            }
+                            className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-white font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-slate-400 mb-1">Vmp (V)</label>
+                          <input
+                            type="number"
+                            step="0.1"
+                            value={formState.technicalSpecs?.vmp ?? ''}
+                            onChange={(e) =>
+                              setFormState({
+                                ...formState,
+                                technicalSpecs: {
+                                  ...formState.technicalSpecs,
+                                  vmp: e.target.value ? Number(e.target.value) : undefined,
+                                  specVerificationStatus: 'verified',
+                                },
+                              })
+                            }
+                            className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-white font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-slate-400 mb-1">Isc (A)</label>
+                          <input
+                            type="number"
+                            step="0.1"
+                            value={formState.technicalSpecs?.isc ?? ''}
+                            onChange={(e) =>
+                              setFormState({
+                                ...formState,
+                                technicalSpecs: {
+                                  ...formState.technicalSpecs,
+                                  isc: e.target.value ? Number(e.target.value) : undefined,
+                                  specVerificationStatus: 'verified',
+                                },
+                              })
+                            }
+                            className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-white font-mono"
+                          />
+                        </div>
+                      </>
+                    )}
+
+                    {formState.category === 'inverters' && (
+                      <>
+                        <div>
+                          <label className="block text-slate-400 mb-1">القدرة (kW)</label>
+                          <input
+                            type="number"
+                            step="0.1"
+                            value={formState.technicalSpecs?.ratedPowerKw ?? ''}
+                            onChange={(e) =>
+                              setFormState({
+                                ...formState,
+                                technicalSpecs: {
+                                  ...formState.technicalSpecs,
+                                  ratedPowerKw: e.target.value ? Number(e.target.value) : undefined,
+                                  specVerificationStatus: 'verified',
+                                },
+                              })
+                            }
+                            className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-white font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-slate-400 mb-1">الفاز (Phase)</label>
+                          <select
+                            value={formState.technicalSpecs?.phase || ''}
+                            onChange={(e) =>
+                              setFormState({
+                                ...formState,
+                                technicalSpecs: {
+                                  ...formState.technicalSpecs,
+                                  phase: (e.target.value as '1-Phase' | '3-Phase') || undefined,
+                                  specVerificationStatus: 'verified',
+                                },
+                              })
+                            }
+                            className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-white"
+                          >
+                            <option value="">غير محدد</option>
+                            <option value="1-Phase">1-Phase</option>
+                            <option value="3-Phase">3-Phase</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-slate-400 mb-1">توافق البطاريات</label>
+                          <select
+                            value={formState.technicalSpecs?.supportedBatteryVoltage || ''}
+                            onChange={(e) =>
+                              setFormState({
+                                ...formState,
+                                technicalSpecs: {
+                                  ...formState.technicalSpecs,
+                                  supportedBatteryVoltage: (e.target.value as 'HV' | 'LV' | 'None' | 'Any') || undefined,
+                                  specVerificationStatus: 'verified',
+                                },
+                              })
+                            }
+                            className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-white"
+                          >
+                            <option value="">غير محدد</option>
+                            <option value="LV">Low Voltage (LV)</option>
+                            <option value="HV">High Voltage (HV)</option>
+                            <option value="Any">HV & LV</option>
+                            <option value="None">بدون بطاريات (On-Grid)</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-slate-400 mb-1">أقصى فولتية PV (V)</label>
+                          <input
+                            type="number"
+                            value={formState.technicalSpecs?.maxPvVoltage ?? ''}
+                            onChange={(e) =>
+                              setFormState({
+                                ...formState,
+                                technicalSpecs: {
+                                  ...formState.technicalSpecs,
+                                  maxPvVoltage: e.target.value ? Number(e.target.value) : undefined,
+                                  specVerificationStatus: 'verified',
+                                },
+                              })
+                            }
+                            className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-white font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-slate-400 mb-1">عدد MPPT</label>
+                          <input
+                            type="number"
+                            value={formState.technicalSpecs?.mpptCount ?? ''}
+                            onChange={(e) =>
+                              setFormState({
+                                ...formState,
+                                technicalSpecs: {
+                                  ...formState.technicalSpecs,
+                                  mpptCount: e.target.value ? Number(e.target.value) : undefined,
+                                  specVerificationStatus: 'verified',
+                                },
+                              })
+                            }
+                            className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-white font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-slate-400 mb-1">الربط المتوازي (Parallel)</label>
+                          <select
+                            value={
+                              formState.technicalSpecs?.parallelSupported === true
+                                ? 'yes'
+                                : formState.technicalSpecs?.parallelSupported === false
+                                  ? 'no'
+                                  : ''
+                            }
+                            onChange={(e) =>
+                              setFormState({
+                                ...formState,
+                                technicalSpecs: {
+                                  ...formState.technicalSpecs,
+                                  parallelSupported: e.target.value === 'yes' ? true : e.target.value === 'no' ? false : undefined,
+                                  specVerificationStatus: 'verified',
+                                },
+                              })
+                            }
+                            className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-white"
+                          >
+                            <option value="">غير محدد</option>
+                            <option value="yes">مدعوم</option>
+                            <option value="no">غير مدعوم</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-slate-400 mb-1">حد وحدات التوازي</label>
+                          <input
+                            type="number"
+                            value={formState.technicalSpecs?.maxParallelUnits ?? ''}
+                            onChange={(e) =>
+                              setFormState({
+                                ...formState,
+                                technicalSpecs: {
+                                  ...formState.technicalSpecs,
+                                  maxParallelUnits: e.target.value ? Number(e.target.value) : undefined,
+                                  specVerificationStatus: 'verified',
+                                },
+                              })
+                            }
+                            className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-white font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-slate-400 mb-1">الأنظمة المدعومة</label>
+                          <select
+                            value={(formState.technicalSpecs?.supportedSystemTypes || [])[0] || ''}
+                            onChange={(e) => {
+                              const v = e.target.value as SmartSystemArchitecture | '';
+                              setFormState({
+                                ...formState,
+                                technicalSpecs: {
+                                  ...formState.technicalSpecs,
+                                  supportedSystemTypes: v
+                                    ? v === 'Hybrid'
+                                      ? ['Hybrid', 'On-Grid']
+                                      : [v]
+                                    : undefined,
+                                  specVerificationStatus: 'verified',
+                                },
+                              });
+                            }}
+                            className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-white"
+                          >
+                            <option value="">حسب نوع الربط</option>
+                            <option value="Hybrid">Hybrid + On-Grid</option>
+                            <option value="On-Grid">On-Grid فقط</option>
+                            <option value="Off-Grid">Off-Grid</option>
+                          </select>
+                        </div>
+                      </>
+                    )}
+
+                    {formState.category === 'batteries' && (
+                      <>
+                        <div>
+                          <label className="block text-slate-400 mb-1">السعة (kWh)</label>
+                          <input
+                            type="number"
+                            step="0.1"
+                            value={formState.technicalSpecs?.capacityKwh ?? ''}
+                            onChange={(e) =>
+                              setFormState({
+                                ...formState,
+                                technicalSpecs: {
+                                  ...formState.technicalSpecs,
+                                  capacityKwh: e.target.value ? Number(e.target.value) : undefined,
+                                  specVerificationStatus: 'verified',
+                                },
+                              })
+                            }
+                            className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-white font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-slate-400 mb-1">فئة الفولتية</label>
+                          <select
+                            value={formState.technicalSpecs?.batteryVoltageClass || ''}
+                            onChange={(e) =>
+                              setFormState({
+                                ...formState,
+                                technicalSpecs: {
+                                  ...formState.technicalSpecs,
+                                  batteryVoltageClass: (e.target.value as 'HV' | 'LV') || undefined,
+                                  specVerificationStatus: 'verified',
+                                },
+                              })
+                            }
+                            className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-white"
+                          >
+                            <option value="">غير محدد</option>
+                            <option value="LV">Low Voltage (48/51.2V)</option>
+                            <option value="HV">High Voltage (HV)</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-slate-400 mb-1">الفولتية الاسمية (V)</label>
+                          <input
+                            type="number"
+                            step="0.1"
+                            value={formState.technicalSpecs?.nominalVoltageV ?? ''}
+                            onChange={(e) =>
+                              setFormState({
+                                ...formState,
+                                technicalSpecs: {
+                                  ...formState.technicalSpecs,
+                                  nominalVoltageV: e.target.value ? Number(e.target.value) : undefined,
+                                  specVerificationStatus: 'verified',
+                                },
+                              })
+                            }
+                            className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-white font-mono"
+                          />
+                        </div>
+                        <div className="flex items-end pb-1">
+                          <label className="inline-flex items-center gap-1.5 cursor-pointer text-slate-200">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(formState.technicalSpecs?.bmsRequired)}
+                              onChange={(e) =>
+                                setFormState({
+                                  ...formState,
+                                  technicalSpecs: {
+                                    ...formState.technicalSpecs,
+                                    bmsRequired: e.target.checked,
+                                    specVerificationStatus: 'verified',
+                                  },
+                                })
+                              }
+                            />
+                            <span>يتطلب BMS خارجي</span>
+                          </label>
+                        </div>
+                      </>
+                    )}
+
+                    {(formState.category === 'breakers' || formState.category === 'cables') && (
+                      <>
+                        <div>
+                          <label className="block text-slate-400 mb-1">أقصى تيار (Amp)</label>
+                          <input
+                            type="number"
+                            value={formState.technicalSpecs?.maxCurrentA ?? ''}
+                            onChange={(e) =>
+                              setFormState({
+                                ...formState,
+                                technicalSpecs: {
+                                  ...formState.technicalSpecs,
+                                  maxCurrentA: e.target.value ? Number(e.target.value) : undefined,
+                                  specVerificationStatus: 'verified',
+                                },
+                              })
+                            }
+                            className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-white font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-slate-400 mb-1">تحمل الفولتية (V)</label>
+                          <input
+                            type="number"
+                            value={formState.technicalSpecs?.voltageRatingV ?? ''}
+                            onChange={(e) =>
+                              setFormState({
+                                ...formState,
+                                technicalSpecs: {
+                                  ...formState.technicalSpecs,
+                                  voltageRatingV: e.target.value ? Number(e.target.value) : undefined,
+                                  specVerificationStatus: 'verified',
+                                },
+                              })
+                            }
+                            className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-white font-mono"
+                          />
+                        </div>
+                      </>
+                    )}
+                  </div>
+                </details>
+              )}
+
               {/* Supplier & Centralized Pricing Engine */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-950/60 p-3 rounded-xl border border-slate-800">
                 <div>
@@ -2919,6 +3331,34 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                     {detailsModalProduct.specs}
                   </p>
                 )}
+
+                {(() => {
+                  const eff = getEffectiveProductSpecs(detailsModalProduct);
+                  const chips: string[] = [];
+                  if (eff.wattage) chips.push(`${eff.wattage} W`);
+                  if (eff.voc) chips.push(`Voc ${eff.voc}V`);
+                  if (eff.ratedPowerKw) chips.push(`${eff.ratedPowerKw} kW`);
+                  if (eff.phase) chips.push(eff.phase);
+                  if (eff.supportedBatteryVoltage) chips.push(`بطارية: ${eff.supportedBatteryVoltage}`);
+                  if (eff.maxPvVoltage) chips.push(`PV Max ${eff.maxPvVoltage}V`);
+                  if (eff.capacityKwh) chips.push(`${eff.capacityKwh} kWh`);
+                  if (eff.batteryVoltageClass) chips.push(`فئة ${eff.batteryVoltageClass}`);
+                  if (eff.bmsRequired) chips.push('يتطلب BMS');
+                  if (eff.maxCurrentA) chips.push(`${eff.maxCurrentA}A`);
+                  if (chips.length === 0) return null;
+                  return (
+                    <div className="flex flex-wrap gap-1.5 bg-slate-950/70 border border-sky-500/20 rounded-xl p-2.5">
+                      {chips.map((c) => (
+                        <span
+                          key={c}
+                          className="px-2 py-0.5 rounded bg-sky-500/15 border border-sky-500/30 text-sky-300 font-mono text-[10px]"
+                        >
+                          {c}
+                        </span>
+                      ))}
+                    </div>
+                  );
+                })()}
 
                 <div className="grid grid-cols-3 gap-2 text-center bg-slate-950/80 border border-slate-800 rounded-xl p-3">
                   <div>

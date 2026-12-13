@@ -18,6 +18,8 @@ import {
   EnergyInverterModel,
   EnergyPanelModel,
   EnergySettings,
+  PresetCapacityRule,
+  PresetRulesConfig,
   PublicEnergyBatteryModel,
   PublicEnergyInverterModel,
   PublicEnergyPanelModel,
@@ -39,6 +41,137 @@ export const SITE_TYPE_META: Record<
   company: { ar: 'شركة', defaultPhase: '3p', desc: 'مكاتب وأجهزة تكييف وخوادم نهارية' },
   commercial: { ar: 'مشروع تجاري', defaultPhase: '3p', desc: 'محلات ومعارض وثلاجات تجارية' },
   water_well: { ar: 'بئر مياه', defaultPhase: '3p', desc: 'مضخات غاطسة وأحمال سحب نهاري' },
+};
+
+export const STANDARD_PRESET_CAPACITIES = [6, 8, 10, 12, 16, 20, 25, 30] as const;
+
+export const DEFAULT_PRESET_RULES: PresetRulesConfig = {
+  globalMinDcAcRatio: 0.9,
+  globalMaxDcAcRatio: 1.35,
+  allowInverterStackingForPresets: true,
+  enforceInStockOnly: false,
+  capacities: [
+    {
+      capacityKw: 6,
+      enabled: true,
+      defaultSystemType: 'Hybrid',
+      preferredPhase: '1-Phase',
+      targetDcAcRatio: 1.15,
+      minDcAcRatio: 0.9,
+      maxDcAcRatio: 1.35,
+      defaultBatteryKwh: 5,
+      allowBatteryFree: true,
+      defaultIronMountingPerKwIls: 260,
+      defaultBreakersProtectionIls: 1005,
+      defaultCablesPerPanelIls: 45,
+      defaultInstallationPerKwIls: 240,
+    },
+    {
+      capacityKw: 8,
+      enabled: true,
+      defaultSystemType: 'Hybrid',
+      preferredPhase: '1-Phase',
+      targetDcAcRatio: 1.15,
+      minDcAcRatio: 0.9,
+      maxDcAcRatio: 1.35,
+      defaultBatteryKwh: 10,
+      allowBatteryFree: true,
+      defaultIronMountingPerKwIls: 260,
+      defaultBreakersProtectionIls: 1215,
+      defaultCablesPerPanelIls: 45,
+      defaultInstallationPerKwIls: 240,
+    },
+    {
+      capacityKw: 10,
+      enabled: true,
+      defaultSystemType: 'Hybrid',
+      preferredPhase: '1-Phase',
+      targetDcAcRatio: 1.15,
+      minDcAcRatio: 0.9,
+      maxDcAcRatio: 1.35,
+      defaultBatteryKwh: 16,
+      allowBatteryFree: true,
+      defaultIronMountingPerKwIls: 250,
+      defaultBreakersProtectionIls: 1440,
+      defaultCablesPerPanelIls: 45,
+      defaultInstallationPerKwIls: 230,
+    },
+    {
+      capacityKw: 12,
+      enabled: true,
+      defaultSystemType: 'Hybrid',
+      preferredPhase: '3-Phase',
+      targetDcAcRatio: 1.15,
+      minDcAcRatio: 0.9,
+      maxDcAcRatio: 1.35,
+      defaultBatteryKwh: 16,
+      allowBatteryFree: true,
+      defaultIronMountingPerKwIls: 250,
+      defaultBreakersProtectionIls: 1550,
+      defaultCablesPerPanelIls: 45,
+      defaultInstallationPerKwIls: 230,
+    },
+    {
+      capacityKw: 16,
+      enabled: true,
+      defaultSystemType: 'Hybrid',
+      preferredPhase: '1-Phase',
+      targetDcAcRatio: 1.15,
+      minDcAcRatio: 0.9,
+      maxDcAcRatio: 1.35,
+      defaultBatteryKwh: 21,
+      allowBatteryFree: true,
+      defaultIronMountingPerKwIls: 240,
+      defaultBreakersProtectionIls: 1630,
+      defaultCablesPerPanelIls: 45,
+      defaultInstallationPerKwIls: 220,
+    },
+    {
+      capacityKw: 20,
+      enabled: true,
+      defaultSystemType: 'Hybrid',
+      preferredPhase: '3-Phase',
+      targetDcAcRatio: 1.15,
+      minDcAcRatio: 0.9,
+      maxDcAcRatio: 1.35,
+      defaultBatteryKwh: 20,
+      allowBatteryFree: true,
+      defaultIronMountingPerKwIls: 235,
+      defaultBreakersProtectionIls: 2070,
+      defaultCablesPerPanelIls: 45,
+      defaultInstallationPerKwIls: 215,
+    },
+    {
+      capacityKw: 25,
+      enabled: true,
+      defaultSystemType: 'Hybrid',
+      preferredPhase: '3-Phase',
+      targetDcAcRatio: 1.15,
+      minDcAcRatio: 0.9,
+      maxDcAcRatio: 1.35,
+      defaultBatteryKwh: 25,
+      allowBatteryFree: true,
+      defaultIronMountingPerKwIls: 230,
+      defaultBreakersProtectionIls: 2440,
+      defaultCablesPerPanelIls: 45,
+      defaultInstallationPerKwIls: 210,
+    },
+    {
+      capacityKw: 30,
+      enabled: true,
+      defaultSystemType: 'Hybrid',
+      preferredPhase: '3-Phase',
+      targetDcAcRatio: 1.15,
+      minDcAcRatio: 0.9,
+      maxDcAcRatio: 1.35,
+      defaultBatteryKwh: 30,
+      allowBatteryFree: true,
+      defaultIronMountingPerKwIls: 225,
+      defaultBreakersProtectionIls: 2750,
+      defaultCablesPerPanelIls: 45,
+      defaultInstallationPerKwIls: 205,
+    },
+  ],
 };
 
 export const DEFAULT_ENERGY_SETTINGS: EnergySettings = {
@@ -419,6 +552,7 @@ export const DEFAULT_ENERGY_SETTINGS: EnergySettings = {
     hvThresholdKw: 14,
     annualTariffEscalationPercent: 3,
   },
+  presetRules: DEFAULT_PRESET_RULES,
 };
 
 let cachedEnergyCreatedAt: Timestamp | null = null;
@@ -611,6 +745,80 @@ export function normalizeEnergySettings(raw?: Partial<EnergySettings> | null): E
         25
       ),
     },
+    presetRules: (() => {
+      const rawRules = src.presetRules;
+      const defaultCaps = DEFAULT_PRESET_RULES.capacities;
+      const rawCapMap = new Map<number, Partial<PresetCapacityRule>>();
+      if (rawRules && Array.isArray(rawRules.capacities)) {
+        rawRules.capacities.forEach((c) => {
+          const kw = Number(c?.capacityKw);
+          if (Number.isFinite(kw) && kw > 0) {
+            rawCapMap.set(kw, c);
+          }
+        });
+      }
+      const capacities: PresetCapacityRule[] = defaultCaps.map((def) => {
+        const ov = rawCapMap.get(def.capacityKw);
+        if (!ov) return { ...def };
+        return {
+          capacityKw: def.capacityKw,
+          enabled: ov.enabled !== false,
+          defaultSystemType:
+            ov.defaultSystemType === 'On-Grid' || ov.defaultSystemType === 'Off-Grid' || ov.defaultSystemType === 'Hybrid'
+              ? ov.defaultSystemType
+              : def.defaultSystemType,
+          preferredPhase: ov.preferredPhase === '1-Phase' || ov.preferredPhase === '3-Phase' ? ov.preferredPhase : def.preferredPhase,
+          targetDcAcRatio: sanitizeNum(ov.targetDcAcRatio, def.targetDcAcRatio, 0.7, 1.8),
+          minDcAcRatio: sanitizeNum(ov.minDcAcRatio, def.minDcAcRatio, 0.5, 1.5),
+          maxDcAcRatio: sanitizeNum(ov.maxDcAcRatio, def.maxDcAcRatio, 0.9, 2.0),
+          defaultBatteryKwh: sanitizeNum(ov.defaultBatteryKwh, def.defaultBatteryKwh, 0, 500),
+          allowBatteryFree: ov.allowBatteryFree !== false,
+          ...(typeof ov.preferredInverterBrand === 'string' && ov.preferredInverterBrand.trim()
+            ? { preferredInverterBrand: ov.preferredInverterBrand.trim() }
+            : {}),
+          ...(typeof ov.preferredInverterProductId === 'string' && ov.preferredInverterProductId.trim()
+            ? { preferredInverterProductId: ov.preferredInverterProductId.trim() }
+            : {}),
+          ...(typeof ov.preferredPanelProductId === 'string' && ov.preferredPanelProductId.trim()
+            ? { preferredPanelProductId: ov.preferredPanelProductId.trim() }
+            : {}),
+          ...(typeof ov.preferredBatteryProductId === 'string' && ov.preferredBatteryProductId.trim()
+            ? { preferredBatteryProductId: ov.preferredBatteryProductId.trim() }
+            : {}),
+          defaultIronMountingPerKwIls: sanitizeNum(
+            ov.defaultIronMountingPerKwIls,
+            def.defaultIronMountingPerKwIls ?? 250,
+            0,
+            5000
+          ),
+          defaultBreakersProtectionIls: sanitizeNum(
+            ov.defaultBreakersProtectionIls,
+            def.defaultBreakersProtectionIls ?? 1200,
+            0,
+            50000
+          ),
+          defaultCablesPerPanelIls: sanitizeNum(
+            ov.defaultCablesPerPanelIls,
+            def.defaultCablesPerPanelIls ?? 45,
+            0,
+            1000
+          ),
+          defaultInstallationPerKwIls: sanitizeNum(
+            ov.defaultInstallationPerKwIls,
+            def.defaultInstallationPerKwIls ?? 220,
+            0,
+            5000
+          ),
+        };
+      });
+      return {
+        globalMinDcAcRatio: sanitizeNum(rawRules?.globalMinDcAcRatio, DEFAULT_PRESET_RULES.globalMinDcAcRatio, 0.5, 1.5),
+        globalMaxDcAcRatio: sanitizeNum(rawRules?.globalMaxDcAcRatio, DEFAULT_PRESET_RULES.globalMaxDcAcRatio, 0.9, 2.0),
+        allowInverterStackingForPresets: rawRules?.allowInverterStackingForPresets !== false,
+        enforceInStockOnly: Boolean(rawRules?.enforceInStockOnly),
+        capacities,
+      };
+    })(),
     updatedAtIso: typeof src.updatedAtIso === 'string' ? src.updatedAtIso : undefined,
     updatedBy: typeof src.updatedBy === 'string' ? src.updatedBy : undefined,
   };

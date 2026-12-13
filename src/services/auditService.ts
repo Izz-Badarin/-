@@ -4,6 +4,7 @@ import { AuditLogRecord, Product, Supplier, UserRole } from '../types';
 export interface AuditActorContext {
   email: string;
   displayName?: string;
+  name?: string;
   role?: UserRole | string;
 }
 
@@ -40,7 +41,7 @@ export function buildPriceAuditLog(params: {
     supplierName: params.product.supplierName,
     reason: params.reason.trim() || 'تحديث السعر',
     performedBy: params.actor.email,
-    performedByName: params.actor.displayName || params.actor.email,
+    performedByName: params.actor.displayName || params.actor.name || params.actor.email,
     performedByRole: params.actor.role || 'admin',
     timestampIso: new Date().toISOString(),
     status: 'success',
@@ -68,7 +69,7 @@ export function buildInventoryAuditLog(params: {
     supplierName: params.product.supplierName,
     reason: params.reason.trim() || 'تعديل كمية المخزون',
     performedBy: params.actor.email,
-    performedByName: params.actor.displayName || params.actor.email,
+    performedByName: params.actor.displayName || params.actor.name || params.actor.email,
     performedByRole: params.actor.role || 'admin',
     timestampIso: new Date().toISOString(),
     status: 'success',
@@ -96,7 +97,7 @@ export function buildProductLifecycleAuditLog(params: {
     supplierName: params.product.supplierName,
     reason: params.reason,
     performedBy: params.actor.email,
-    performedByName: params.actor.displayName || params.actor.email,
+    performedByName: params.actor.displayName || params.actor.name || params.actor.email,
     performedByRole: params.actor.role || 'admin',
     timestampIso: new Date().toISOString(),
     status: 'success',
@@ -124,7 +125,7 @@ export function buildSupplierAuditLog(params: {
     supplierName: params.supplier.companyName || params.supplier.name,
     reason: params.reason,
     performedBy: params.actor.email,
-    performedByName: params.actor.displayName || params.actor.email,
+    performedByName: params.actor.displayName || params.actor.name || params.actor.email,
     performedByRole: params.actor.role || 'admin',
     timestampIso: new Date().toISOString(),
     status: 'success',
@@ -154,7 +155,7 @@ export function buildSecurityOrUserAuditLog(params: {
     newValue: params.newValue,
     reason: params.reason,
     performedBy: params.actor.email,
-    performedByName: params.actor.displayName || params.actor.email,
+    performedByName: params.actor.displayName || params.actor.name || params.actor.email,
     performedByRole: params.actor.role || 'user',
     timestampIso: new Date().toISOString(),
     status: params.status || (params.operationType === 'permission_denied' || params.operationType === 'validation_failed' ? 'failed' : 'success'),
@@ -190,7 +191,7 @@ export function buildQuotationPricingAuditLog(params: {
     newSalePrice: params.newSalePrice,
     reason: params.reason.trim() || 'إجراء رقابة تسعير',
     performedBy: params.actor.email,
-    performedByName: params.actor.displayName || params.actor.email,
+    performedByName: params.actor.displayName || params.actor.name || params.actor.email,
     performedByRole: params.actor.role || 'admin',
     timestampIso: new Date().toISOString(),
     status: 'success',

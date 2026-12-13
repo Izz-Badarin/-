@@ -49,6 +49,7 @@ export function buildContractReservationsForState(
 
   for (const line of state.selectedWarehouseProducts || []) {
     if (!line.productId || line.qty <= 0) continue;
+    if (line.productId.startsWith('bos-') || line.productId.startsWith('cmp-extra-')) continue;
     qtyByProduct.set(
       line.productId,
       (qtyByProduct.get(line.productId) || 0) + Math.max(0, Number(line.qty) || 0)

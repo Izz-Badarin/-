@@ -1,6 +1,8 @@
 import {
   ComparisonBatteryEntry,
   ComparisonExtraItem,
+  ComparisonInverterEntry,
+  ComparisonPanelEntry,
   ContractCurrencyCode,
   PricingMethod,
   PricingRuleSource,
@@ -1641,17 +1643,122 @@ export interface RecalculateSolarOptionHints {
   kwhTariffIls?: number;
 }
 
+export function normalizeOfferPanels(
+  offer: Partial<
+    Pick<
+      QuotationComparisonOffer,
+      | 'panels'
+      | 'panelProductId'
+      | 'panelBrand'
+      | 'panelModel'
+      | 'panelPowerW'
+      | 'panelCount'
+      | 'panelUnitPriceIls'
+    >
+  >
+): ComparisonPanelEntry[] {
+  if (Array.isArray(offer.panels) && offer.panels.length > 0) {
+    return offer.panels
+      .map((p, idx) => ({
+        id: p.id || `pan-${idx + 1}`,
+        productId: p.productId,
+        brand: p.brand || offer.panelBrand || 'Jinko',
+        model: p.model || offer.panelModel || '',
+        powerW: Math.max(50, Number(p.powerW) || Number(offer.panelPowerW) || 620),
+        quantity: Math.max(0, Number(p.quantity) || 0),
+        unitPriceIls: Math.max(0, Number(p.unitPriceIls) || 0),
+      }))
+      .filter((p) => p.quantity > 0 || Boolean(p.productId || p.brand || p.model));
+  }
+  const qty = Math.max(0, Number(offer.panelCount) || 0);
+  if (qty <= 0 && !offer.panelProductId && !offer.panelBrand && !offer.panelModel) {
+    return [];
+  }
+  return [
+    {
+      id: 'pan-1',
+      productId: offer.panelProductId,
+      brand: offer.panelBrand || 'Jinko',
+      model: offer.panelModel || '',
+      powerW: Math.max(50, Number(offer.panelPowerW) || 620),
+      quantity: qty,
+      unitPriceIls: Math.max(0, Number(offer.panelUnitPriceIls) || 0),
+    },
+  ];
+}
+
+export function normalizeOfferInverters(
+  offer: Partial<
+    Pick<
+      QuotationComparisonOffer,
+      | 'inverters'
+      | 'inverterProductId'
+      | 'inverterBrand'
+      | 'inverterModel'
+      | 'inverterPowerKw'
+      | 'inverterQty'
+      | 'inverterUnitPriceIls'
+      | 'inverterLabel'
+      | 'phaseType'
+    >
+  >
+): ComparisonInverterEntry[] {
+  if (Array.isArray(offer.inverters) && offer.inverters.length > 0) {
+    return offer.inverters
+      .map((inv, idx) => ({
+        id: inv.id || `inv-${idx + 1}`,
+        productId: inv.productId,
+        brand: inv.brand || offer.inverterBrand || '',
+        model: inv.model || offer.inverterModel || offer.inverterLabel || 'انفيرتر',
+        powerKw: Math.max(0, Number(inv.powerKw) || 0),
+        quantity: Math.max(0, Number(inv.quantity) || 0),
+        unitPriceIls: Math.max(0, Number(inv.unitPriceIls) || 0),
+        phase: inv.phase || offer.phaseType,
+      }))
+      .filter((inv) => inv.quantity > 0 || Boolean(inv.productId || inv.model));
+  }
+  const qty = Math.max(
+    0,
+    Number(
+      offer.inverterQty ??
+        (offer.inverterLabel || offer.inverterModel || offer.inverterProductId || offer.inverterPowerKw ? 1 : 0)
+    ) || 0
+  );
+  if (qty <= 0 && !offer.inverterProductId && !offer.inverterLabel && !offer.inverterModel) {
+    return [];
+  }
+  const fallbackModel =
+    offer.inverterModel ||
+    offer.inverterLabel ||
+    (offer.inverterPowerKw ? `${offer.inverterPowerKw}kW Inverter` : 'Inverter');
+  return [
+    {
+      id: 'inv-1',
+      productId: offer.inverterProductId,
+      brand: offer.inverterBrand || '',
+      model: fallbackModel,
+      powerKw: Math.max(0, Number(offer.inverterPowerKw) || 0),
+      quantity: qty,
+      unitPriceIls: Math.max(0, Number(offer.inverterUnitPriceIls) || 0),
+      phase: offer.phaseType,
+    },
+  ];
+}
+
 export function cloneSolarOffer(
   source: QuotationComparisonOffer,
   overrides: Partial<QuotationComparisonOffer> = {}
 ): QuotationComparisonOffer {
   return {
     ...source,
+    panels: source.panels ? source.panels.map((p) => ({ ...p })) : undefined,
+    inverters: source.inverters ? source.inverters.map((inv) => ({ ...inv })) : undefined,
     batteries: source.batteries ? source.batteries.map((b) => ({ ...b })) : undefined,
     customExtraItems: source.customExtraItems
       ? source.customExtraItems.map((it) => ({ ...it }))
       : undefined,
     systemBenefits: source.systemBenefits ? [...source.systemBenefits] : undefined,
+    lockedComponents: source.lockedComponents ? [...source.lockedComponents] : undefined,
     ...overrides,
   };
 }
@@ -1671,38 +1778,125 @@ export function recalculateSolarOption(
   const appliedPricingRuleSource: PricingRuleSource =
     hints.appliedPricingRuleSource || offer.appliedPricingRuleSource || 'company_default';
 
-  // 1. Refresh or resolve panel unit pricing & array kWp
-  const panelCount = Math.max(0, Number(offer.panelCount) || 0);
-  let panelPowerW = Math.max(100, Number(offer.panelPowerW) || 620);
-  let panelUnitPriceIls = Math.max(0, Number(offer.panelUnitPriceIls) || 0);
-  let panelMinSell = 0;
-  if (offer.panelProductId) {
-    const panelProd = resolveProductByIdOrName(products, offer.panelProductId);
-    if (panelProd) {
-      if (hints.refreshProductPricesFromInventory || panelUnitPriceIls <= 0) {
-        panelUnitPriceIls = resolveLiveProductSellingPrice(products, offer.panelProductId, panelUnitPriceIls);
+  // 1. Multi-panel array normalization, unit price sync & PV array kWp
+  let panelEntries = normalizeOfferPanels(offer);
+  let panelMinFloorTotal = 0;
+  panelEntries = panelEntries.map((entry) => {
+    let unitPrice = Math.max(0, Number(entry.unitPriceIls) || 0);
+    let powerW = Math.max(50, Number(entry.powerW) || 620);
+    let brand = entry.brand || '';
+    let model = entry.model || '';
+    if (entry.productId) {
+      const panelProd = resolveProductByIdOrName(products, entry.productId);
+      if (panelProd) {
+        if (hints.refreshProductPricesFromInventory || unitPrice <= 0) {
+          unitPrice = resolveLiveProductSellingPrice(products, entry.productId, unitPrice);
+        }
+        if (!entry.powerW) {
+          powerW = parsePanelWattageFromProduct(panelProd, powerW);
+        }
+        if (!brand) brand = panelProd.brand || '';
+        if (!model) model = panelProd.model || panelProd.name || '';
+        const minSell = Number(panelProd.minSellingPrice) || 0;
+        if (minSell > 0) {
+          panelMinFloorTotal += Math.max(0, entry.quantity) * minSell;
+        }
       }
-      if (!offer.panelPowerW) {
-        panelPowerW = parsePanelWattageFromProduct(panelProd, panelPowerW);
-      }
-      panelMinSell = Number(panelProd.minSellingPrice) || 0;
     }
-  }
-  const capacityKw = computeSolarArrayKwp(panelCount, panelPowerW, offer.capacityKw);
+    return {
+      ...entry,
+      brand,
+      model,
+      powerW,
+      quantity: Math.max(0, Number(entry.quantity) || 0),
+      unitPriceIls: unitPrice,
+    };
+  });
 
-  // 2. Inverter quantity & unit price
-  const inverterQty = Math.max(0, Number(offer.inverterQty ?? (offer.inverterLabel ? 1 : 0)) || 0);
-  let inverterUnitPriceIls = Math.max(0, Number(offer.inverterUnitPriceIls) || 0);
-  let inverterMinSell = 0;
-  if (offer.inverterProductId) {
-    const invProd = resolveProductByIdOrName(products, offer.inverterProductId);
-    if (invProd) {
-      if (hints.refreshProductPricesFromInventory || inverterUnitPriceIls <= 0) {
-        inverterUnitPriceIls = resolveLiveProductSellingPrice(products, offer.inverterProductId, inverterUnitPriceIls);
+  const panelCount = panelEntries.reduce((s, p) => s + Math.max(0, p.quantity), 0);
+  const totalPanelWatts = panelEntries.reduce(
+    (s, p) => s + Math.max(0, p.quantity) * Math.max(50, p.powerW),
+    0
+  );
+  const primaryPanel = panelEntries[0];
+  const panelPowerW =
+    panelCount > 0
+      ? Math.round(totalPanelWatts / panelCount)
+      : Math.max(100, Number(offer.panelPowerW) || 620);
+  const panelUnitPriceIls =
+    primaryPanel
+      ? primaryPanel.unitPriceIls
+      : Math.max(0, Number(offer.panelUnitPriceIls) || 0);
+  const panelsCost = panelEntries.reduce(
+    (s, p) => s + Math.max(0, p.quantity) * Math.max(0, p.unitPriceIls),
+    0
+  );
+  const capacityKw =
+    panelCount > 0
+      ? Number((totalPanelWatts / 1000).toFixed(2))
+      : computeSolarArrayKwp(0, panelPowerW, offer.capacityKw);
+
+  // 2. Multi-inverter normalization & unit price sync
+  let inverterEntries = normalizeOfferInverters(offer);
+  let inverterMinFloorTotal = 0;
+  inverterEntries = inverterEntries.map((entry) => {
+    let unitPrice = Math.max(0, Number(entry.unitPriceIls) || 0);
+    let powerKw = Math.max(0, Number(entry.powerKw) || 0);
+    let brand = entry.brand || '';
+    let model = entry.model || '';
+    let phase = entry.phase;
+    if (entry.productId) {
+      const invProd = resolveProductByIdOrName(products, entry.productId);
+      if (invProd) {
+        if (hints.refreshProductPricesFromInventory || unitPrice <= 0) {
+          unitPrice = resolveLiveProductSellingPrice(products, entry.productId, unitPrice);
+        }
+        if (powerKw <= 0) {
+          powerKw = parseInverterKwFromProduct(invProd, 10);
+        }
+        if (!phase) {
+          phase = parseInverterPhaseFromProduct(invProd);
+        }
+        if (!brand) brand = invProd.brand || '';
+        if (!model) model = invProd.model || invProd.name || '';
+        const minSell = Number(invProd.minSellingPrice) || 0;
+        if (minSell > 0) {
+          inverterMinFloorTotal += Math.max(0, entry.quantity) * minSell;
+        }
       }
-      inverterMinSell = Number(invProd.minSellingPrice) || 0;
     }
-  }
+    return {
+      ...entry,
+      brand,
+      model,
+      powerKw,
+      quantity: Math.max(0, Number(entry.quantity) || 0),
+      unitPriceIls: unitPrice,
+      phase,
+    };
+  });
+
+  const inverterQty = inverterEntries.reduce((s, inv) => s + Math.max(0, inv.quantity), 0);
+  const totalInverterPowerKw = Number(
+    inverterEntries.reduce((s, inv) => s + Math.max(0, inv.quantity) * Math.max(0, inv.powerKw), 0).toFixed(2)
+  );
+  const primaryInverter = inverterEntries[0];
+  const inverterUnitPriceIls = primaryInverter
+    ? primaryInverter.unitPriceIls
+    : Math.max(0, Number(offer.inverterUnitPriceIls) || 0);
+  const inverterCost = inverterEntries.reduce(
+    (s, inv) => s + Math.max(0, inv.quantity) * Math.max(0, inv.unitPriceIls),
+    0
+  );
+  const formattedInverterLabel =
+    inverterEntries.length > 0
+      ? inverterEntries
+          .map((inv) => {
+            const namePart = [inv.brand, inv.model].filter(Boolean).join(' ').trim() || `${inv.powerKw}kW`;
+            return inv.quantity > 1 ? `${inv.quantity}× ${namePart}` : namePart;
+          })
+          .join(' + ')
+      : offer.inverterLabel || 'غير محدد';
 
   // 3. Multi-battery entries normalization & live price sync
   const normalizedBat = normalizeOfferBatteries(offer);
@@ -1774,8 +1968,6 @@ export function recalculateSolarOption(
     };
   });
 
-  const panelsCost = panelCount * panelUnitPriceIls;
-  const inverterCost = inverterQty * inverterUnitPriceIls;
   const batteriesOnlyCost = batteryEntries.reduce(
     (s, b) => s + Math.max(0, b.quantity) * Math.max(0, b.unitPriceIls),
     0
@@ -1853,15 +2045,27 @@ export function recalculateSolarOption(
     targetProfitPercent = hints.targetProfitPercent;
   } else if (hints.editedField === 'finalPrice' && typeof hints.targetFinalPriceIls === 'number') {
     finalPriceIls = Math.max(0, Math.round(hints.targetFinalPriceIls));
-    beforeDiscountPriceIls = finalPriceIls + discountIls;
+    const preTaxNet =
+      taxMode === 'exclusive' && vatRatePercent > 0
+        ? roundMoney(finalPriceIls / (1 + vatRatePercent / 100))
+        : finalPriceIls;
+    beforeDiscountPriceIls = Math.round(preTaxNet + discountIls);
   } else if (hints.editedField === 'profit' && typeof hints.targetProfitAmountIls === 'number') {
     const targetProfit = Math.round(hints.targetProfitAmountIls);
-    finalPriceIls = Math.max(0, totalSystemCostIls + targetProfit);
-    beforeDiscountPriceIls = finalPriceIls + discountIls;
+    const netAfterDiscount = Math.max(0, totalSystemCostIls + targetProfit);
+    beforeDiscountPriceIls = Math.round(netAfterDiscount + discountIls);
+    finalPriceIls =
+      taxMode === 'exclusive' && vatRatePercent > 0
+        ? Math.round(netAfterDiscount * (1 + vatRatePercent / 100))
+        : netAfterDiscount;
   } else if (hints.editedField === 'discount') {
     const baseGross = Math.max(0, beforeDiscountPriceIls);
     discountIls = Math.min(baseGross, discountIls);
-    finalPriceIls = Math.max(0, Math.round(baseGross - discountIls));
+    const netAfterDiscount = Math.max(0, Math.round(baseGross - discountIls));
+    finalPriceIls =
+      taxMode === 'exclusive' && vatRatePercent > 0
+        ? Math.round(netAfterDiscount * (1 + vatRatePercent / 100))
+        : netAfterDiscount;
   } else {
     // Component, quantity, or overhead cost edit
     if (totalSystemCostIls > 0) {
@@ -1870,14 +2074,17 @@ export function recalculateSolarOption(
         hints.targetProfitPercent >= 0 &&
         offer.pricingMethod
       ) {
-        const computedGross = computeSellingPriceFromCost(
-          totalSystemCostIls,
-          pricingMethod,
-          hints.targetProfitPercent
-        );
-        beforeDiscountPriceIls = Math.round(computedGross);
-        discountIls = Math.min(beforeDiscountPriceIls, discountIls);
-        finalPriceIls = Math.max(0, Math.round(beforeDiscountPriceIls - discountIls));
+        const stage = computeSevenStagePricing({
+          actualCostIls: totalSystemCostIls,
+          method: pricingMethod,
+          targetPercent: hints.targetProfitPercent,
+          discountIls,
+          taxMode,
+          vatRatePercent,
+        });
+        beforeDiscountPriceIls = Math.round(stage.sellingBeforeDiscountIls);
+        discountIls = Math.min(beforeDiscountPriceIls, Math.round(stage.discountIls));
+        finalPriceIls = Math.max(0, Math.round(stage.finalCustomerAmountIls));
       } else {
         const preservedGrossProfit =
           Number.isFinite(prevTotalCost) && prevTotalCost > 0 && beforeDiscountPriceIls > 0
@@ -1885,17 +2092,25 @@ export function recalculateSolarOption(
             : Math.max(0, Number(offer.profitAmountIls) || 0);
         beforeDiscountPriceIls = Math.round(totalSystemCostIls + preservedGrossProfit);
         discountIls = Math.min(beforeDiscountPriceIls, discountIls);
-        finalPriceIls = Math.max(0, Math.round(beforeDiscountPriceIls - discountIls));
+        const netAfterDiscount = Math.max(0, Math.round(beforeDiscountPriceIls - discountIls));
+        finalPriceIls =
+          taxMode === 'exclusive' && vatRatePercent > 0
+            ? Math.round(netAfterDiscount * (1 + vatRatePercent / 100))
+            : netAfterDiscount;
       }
     } else {
       beforeDiscountPriceIls = Math.max(0, beforeDiscountPriceIls);
-      finalPriceIls = Math.max(0, Math.round(beforeDiscountPriceIls - discountIls));
+      const netAfterDiscount = Math.max(0, Math.round(beforeDiscountPriceIls - discountIls));
+      finalPriceIls =
+        taxMode === 'exclusive' && vatRatePercent > 0
+          ? Math.round(netAfterDiscount * (1 + vatRatePercent / 100))
+          : netAfterDiscount;
     }
   }
 
   // Exclude tax from internal company profit when taxMode !== 'none'
   const netRevenueBeforeTax =
-    taxMode === 'inclusive' && vatRatePercent > 0
+    (taxMode === 'inclusive' || taxMode === 'exclusive') && vatRatePercent > 0
       ? roundMoney(finalPriceIls / (1 + vatRatePercent / 100))
       : finalPriceIls;
   const profitAmountIls = Math.round(netRevenueBeforeTax - totalSystemCostIls);
@@ -1930,21 +2145,41 @@ export function recalculateSolarOption(
       ? computeSellingPriceFromCost(totalSystemCostIls, 'margin', hints.minAllowedMarginPercent)
       : 0;
   const componentMinFloor = roundMoney(
-    panelCount * panelMinSell + inverterQty * inverterMinSell + batteryMinFloorTotal
+    panelMinFloorTotal + inverterMinFloorTotal + batteryMinFloorTotal
   );
   const minSellingPriceIls = roundMoney(Math.max(minMarginFloor, componentMinFloor));
 
-  const expectedMonthlyKwh = estimateMonthlyKwhFromPanels(panelCount, panelPowerW, capacityKw);
+  const expectedMonthlyKwh = estimateMonthlyKwhFromPanels(
+    panelCount,
+    panelPowerW,
+    capacityKw
+  );
   const expectedMonthlySavingsIls = Math.round(expectedMonthlyKwh * tariff);
 
   return {
     ...offer,
     capacityKw,
+    panelProductId: primaryPanel?.productId ?? offer.panelProductId,
+    panelBrand: primaryPanel?.brand || offer.panelBrand || 'Jinko',
+    panelModel:
+      panelEntries.length > 1
+        ? panelEntries.map((p) => `${p.quantity}×${p.powerW}W`).join(' + ')
+        : primaryPanel?.model ?? offer.panelModel,
     panelCount,
     panelPowerW,
     panelUnitPriceIls,
+    panels: panelEntries,
+    inverterProductId: primaryInverter?.productId ?? offer.inverterProductId,
+    inverterBrand: primaryInverter?.brand ?? offer.inverterBrand,
+    inverterModel: primaryInverter?.model ?? offer.inverterModel,
+    inverterPowerKw:
+      totalInverterPowerKw > 0
+        ? totalInverterPowerKw
+        : Math.max(0, Number(offer.inverterPowerKw || capacityKw) || 0),
     inverterQty,
     inverterUnitPriceIls,
+    inverterLabel: formattedInverterLabel,
+    inverters: inverterEntries,
     batteryType:
       offer.batteryType === 'None'
         ? 'None'
@@ -2002,17 +2237,30 @@ export function recalculateSolarOption(
 }
 
 export function computeComparisonOffersBaselineDeltas(
-  offers: QuotationComparisonOffer[]
+  offers: QuotationComparisonOffer[],
+  baselineId?: string
 ): QuotationComparisonOffer[] {
   if (!offers || offers.length === 0) return [];
-  const baseline = offers.find((o) => o.isRecommended) || offers[0];
+  const baseline =
+    (baselineId ? offers.find((o) => o.id === baselineId) : undefined) ||
+    offers.find((o) => o.isRecommended) ||
+    offers[0];
   const baseCost = Number(baseline.totalSystemCostIls) || 0;
+  const basePrice = Number(baseline.finalPriceIls) || 0;
+  const baseProfit = Number(baseline.profitAmountIls) || 0;
+  const baseKwh = Number(baseline.batteryKwh) || 0;
+  const baseKwp = Number(baseline.capacityKw) || 0;
+
   return offers.map((o) => ({
     ...o,
     costDeltaVsBaselineIls:
       baseCost > 0 && typeof o.totalSystemCostIls === 'number'
         ? Math.round(o.totalSystemCostIls - baseCost)
         : 0,
+    priceDeltaVsBaselineIls: Math.round((Number(o.finalPriceIls) || 0) - basePrice),
+    profitDeltaVsBaselineIls: Math.round((Number(o.profitAmountIls) || 0) - baseProfit),
+    kwhDeltaVsBaseline: Number(((Number(o.batteryKwh) || 0) - baseKwh).toFixed(1)),
+    kwpDeltaVsBaseline: Number(((Number(o.capacityKw) || 0) - baseKwp).toFixed(2)),
   }));
 }
 
@@ -2020,7 +2268,8 @@ export function createOfferFromPreset(
   preset: ReadyCapacityPreset,
   indexNum: number,
   products: Product[] = [],
-  kwhTariffIls = DEFAULT_KWH_TARIFF_ILS
+  kwhTariffIls = DEFAULT_KWH_TARIFF_ILS,
+  options?: { taxMode?: 'exclusive' | 'inclusive' | 'none'; vatRatePercent?: number }
 ): QuotationComparisonOffer {
   const panelProd = resolveProductByIdOrName(products, preset.panelProductId);
   const invProd = resolveProductByIdOrName(products, preset.inverterProductId);
@@ -2043,6 +2292,9 @@ export function createOfferFromPreset(
   const batKwh = Number(
     batteryEntries.reduce((s, b) => s + b.quantity * b.capacityPerBatteryKwh, 0).toFixed(1)
   );
+  const invQty = preset.inverterQty || 1;
+  const invModel = invProd?.model || preset.inverter;
+  const invBrand = invProd?.brand || preset.inverterBrand || 'Deye';
   const rawOffer: QuotationComparisonOffer = {
     id: `cmp-${Date.now()}-${preset.kw}-${indexNum}-${Math.floor(Math.random() * 1000)}`,
     label: `الخيار ${indexNum}`,
@@ -2056,13 +2308,36 @@ export function createOfferFromPreset(
     panelBrand: panelProd?.brand || preset.panelBrand || 'Jinko',
     panelModel: panelProd?.model || '66HL4M-BDV',
     panelUnitPriceIls: panelPrice,
+    panels: [
+      {
+        id: `pan-${Date.now()}-${indexNum}`,
+        productId: panelProd?.id || preset.panelProductId,
+        brand: panelProd?.brand || preset.panelBrand || 'Jinko',
+        model: panelProd?.model || '66HL4M-BDV',
+        powerW: panelW,
+        quantity: preset.panels,
+        unitPriceIls: panelPrice,
+      },
+    ],
     inverterProductId: invProd?.id || preset.inverterProductId,
-    inverterBrand: invProd?.brand || preset.inverterBrand || 'Deye',
-    inverterModel: invProd?.model || preset.inverter,
+    inverterBrand: invBrand,
+    inverterModel: invModel,
     inverterPowerKw: preset.kw,
-    inverterQty: preset.inverterQty || 1,
+    inverterQty: invQty,
     inverterUnitPriceIls: invPrice,
-    inverterLabel: `${preset.inverterBrand || 'Deye'} ${preset.inverter}`,
+    inverterLabel: `${invBrand} ${invModel}`.trim(),
+    inverters: [
+      {
+        id: `inv-${Date.now()}-${indexNum}`,
+        productId: invProd?.id || preset.inverterProductId,
+        brand: invBrand,
+        model: invModel,
+        powerKw: invQty > 1 ? Number((preset.kw / invQty).toFixed(2)) : preset.kw,
+        quantity: invQty,
+        unitPriceIls: invPrice,
+        phase: preset.phase,
+      },
+    ],
     batteryType: preset.batteryType,
     batteryProductId: batteryEntries[0]?.productId || preset.batteryProductId,
     batteryBrand: batteryEntries[0]?.brand || preset.batteryBrand,
@@ -2095,12 +2370,15 @@ export function createOfferFromPreset(
     expectedMonthlySavingsIls: 0,
     finalPriceIls: preset.total,
     isRecommended: indexNum === 1,
+    presetSourceCapacityKw: preset.kw,
   };
 
   return recalculateSolarOption(rawOffer, products, {
     editedField: 'profit',
     targetProfitAmountIls: preset.profit,
     kwhTariffIls,
+    taxMode: options?.taxMode,
+    vatRatePercent: options?.vatRatePercent,
   });
 }
 
@@ -2132,8 +2410,14 @@ export function summarizeQuotationSystem(
 
   if (!quotation.systemSpec && quotation.items.length === 0 && quotation.isComparisonOffer && quotation.comparisonOffers?.length) {
     const rawPrimary = getPrimaryComparisonOffer(quotation.comparisonOffers)!;
-    const primary = recalculateSolarOption(rawPrimary, products, { kwhTariffIls: tariffIls });
+    const primary = recalculateSolarOption(rawPrimary, products, {
+      kwhTariffIls: tariffIls,
+      taxMode: quotation.taxMode,
+      vatRatePercent: vatRate,
+    });
     const batMeta = normalizeOfferBatteries(primary);
+    const panelEntries = normalizeOfferPanels(primary);
+    const inverterEntries = normalizeOfferInverters(primary);
     const finalPrice = Math.max(0, Number(primary.finalPriceIls) || 0);
     const hasEngineCost = (primary.totalSystemCostIls || 0) > 0;
     const totalCost = hasEngineCost
@@ -2146,16 +2430,8 @@ export function summarizeQuotationSystem(
       hasEngineCost && typeof primary.profitPercentage === 'number'
         ? primary.profitPercentage
         : calculateProfitMargin(profit, finalPrice);
-    const totalArrayKwp = computeSolarArrayKwp(
-      primary.panelCount,
-      primary.panelPowerW,
-      primary.capacityKw
-    );
-    const expectedMonthlyKwh = estimateMonthlyKwhFromPanels(
-      primary.panelCount,
-      primary.panelPowerW,
-      primary.capacityKw
-    );
+    const totalArrayKwp = primary.capacityKw;
+    const expectedMonthlyKwh = primary.expectedMonthlyKwh;
     const expectedAnnualKwh = expectedMonthlyKwh * 12;
     const expectedMonthlySavingsIls = Math.round(expectedMonthlyKwh * tariffIls);
     const expectedAnnualSavingsIls = expectedMonthlySavingsIls * 12;
@@ -2169,12 +2445,18 @@ export function summarizeQuotationSystem(
     return {
       panelCount: Math.max(0, Number(primary.panelCount) || 0),
       panelPower: Math.max(0, Number(primary.panelPowerW) || 620),
-      panelLabel: `${primary.panelBrand || 'Jinko'} ${primary.panelPowerW ? `${primary.panelPowerW}W` : ''}`.trim(),
+      panelLabel:
+        panelEntries.length > 1
+          ? panelEntries.map((p) => `${p.quantity}× ${p.brand || ''} ${p.powerW}W`.trim()).join(' + ')
+          : `${primary.panelBrand || 'Jinko'} ${primary.panelPowerW ? `${primary.panelPowerW}W` : ''}`.trim(),
       totalKwp: totalArrayKwp,
       inverterLabel: primary.inverterLabel || 'غير محدد',
       inverterBrand: primary.inverterBrand || '',
       inverterModel: primary.inverterModel || primary.inverterLabel || '',
-      inverterPowerKw: Math.max(0, Number(primary.inverterPowerKw || primary.capacityKw) || 0),
+      inverterPowerKw:
+        inverterEntries.length > 0
+          ? Number(inverterEntries.reduce((s, inv) => s + inv.quantity * inv.powerKw, 0).toFixed(2))
+          : Math.max(0, Number(primary.inverterPowerKw || primary.capacityKw) || 0),
       batteryCount: batMeta.totalUnits,
       batteryType:
         batMeta.totalKwh > 0
@@ -2601,13 +2883,15 @@ export function computeQuotationInternalCosting(
     const primary = recalculateSolarOption(
       getPrimaryComparisonOffer(quotation.comparisonOffers)!,
       products,
-      { kwhTariffIls: tariffIls }
+      { kwhTariffIls: tariffIls, taxMode: quotation.taxMode, vatRatePercent: vatRate }
     );
+    const panelList = normalizeOfferPanels(primary);
+    const inverterList = normalizeOfferInverters(primary);
     const panelsPrice = Math.round(
-      Math.max(0, primary.panelCount) * Math.max(0, primary.panelUnitPriceIls || 0)
+      panelList.reduce((s, p) => s + Math.max(0, p.quantity) * Math.max(0, p.unitPriceIls), 0)
     );
     const inverterPrice = Math.round(
-      Math.max(0, primary.inverterQty || 1) * Math.max(0, primary.inverterUnitPriceIls || 0)
+      inverterList.reduce((s, inv) => s + Math.max(0, inv.quantity) * Math.max(0, inv.unitPriceIls), 0)
     );
     const batteriesPrice = Math.round(
       (primary.batteries || []).reduce((s, b) => s + Math.max(0, b.quantity) * Math.max(0, b.unitPriceIls), 0) +
@@ -3066,35 +3350,240 @@ export function buildVersionComparisonMatrix(
   ];
 }
 
+export function extractItemsFromComparisonOffer(
+  offer: QuotationComparisonOffer,
+  products: Product[] = []
+): QuotationItem[] {
+  const items: QuotationItem[] = [];
+  const panelList = normalizeOfferPanels(offer);
+  const inverterList = normalizeOfferInverters(offer);
+  const batMeta = normalizeOfferBatteries(offer);
+
+  panelList.forEach((pan, idx) => {
+    if (pan.quantity <= 0) return;
+    const prod = pan.productId ? resolveProductByIdOrName(products, pan.productId) : undefined;
+    const unitPrice = pan.unitPriceIls > 0 ? pan.unitPriceIls : prod?.sellingPrice || 0;
+    const costSnap = prod ? Number(prod.costPrice || prod.supplierPrice || unitPrice) : unitPrice;
+    items.push({
+      productId: prod?.id || pan.productId || `cmp-panel-${idx + 1}`,
+      sku: prod?.sku,
+      name: `الألواح الشمسية (${pan.brand || 'Solar'} ${pan.powerW}W)`.trim(),
+      description: `ألواح شمسية ${pan.brand || ''} ${pan.model || ''} بقدرة ${pan.powerW}W`.trim(),
+      warranty: prod?.warranty || '12 سنة مصنعية + 25 سنة كفالة إنتاج',
+      qty: pan.quantity,
+      price: unitPrice,
+      costPriceSnapshot: costSnap,
+      sellingPriceSnapshot: unitPrice,
+      category: 'panels',
+      brand: pan.brand || prod?.brand,
+      model: pan.model || prod?.model || `${pan.powerW}W`,
+      unit: prod?.unit || 'لوح',
+    });
+  });
+
+  inverterList.forEach((inv, idx) => {
+    if (inv.quantity <= 0) return;
+    const prod = inv.productId ? resolveProductByIdOrName(products, inv.productId) : undefined;
+    const unitPrice = inv.unitPriceIls > 0 ? inv.unitPriceIls : prod?.sellingPrice || 0;
+    const costSnap = prod ? Number(prod.costPrice || prod.supplierPrice || unitPrice) : unitPrice;
+    items.push({
+      productId: prod?.id || inv.productId || `cmp-inverter-${idx + 1}`,
+      sku: prod?.sku,
+      name: `العاكس (Inverter): ${[inv.brand, inv.model].filter(Boolean).join(' ').trim()}`,
+      description: `انفيرتر بقدرة ${inv.powerKw}kW (${(inv.phase || offer.phaseType) === '3-Phase' ? '3 فاز' : '1 فاز'})`,
+      warranty: prod?.warranty || '5 سنوات',
+      qty: inv.quantity,
+      price: unitPrice,
+      costPriceSnapshot: costSnap,
+      sellingPriceSnapshot: unitPrice,
+      category: 'inverters',
+      brand: inv.brand || prod?.brand,
+      model: inv.model || prod?.model,
+      unit: prod?.unit || 'قطعة',
+    });
+  });
+
+  let hasCabinetInBatteries = false;
+  if (offer.batteryType !== 'None') {
+    batMeta.entries.forEach((bat, idx) => {
+      if (bat.quantity <= 0) return;
+      if (bat.type === 'Storage Cabinet' || bat.productId === 'mts-bat-cab-lvtopsun') {
+        hasCabinetInBatteries = true;
+      }
+      const prod = bat.productId ? resolveProductByIdOrName(products, bat.productId) : undefined;
+      const unitPrice = bat.unitPriceIls > 0 ? bat.unitPriceIls : prod?.sellingPrice || 0;
+      const costSnap = prod ? Number(prod.costPrice || prod.supplierPrice || unitPrice) : unitPrice;
+      const totalEntryKwh = Number((bat.quantity * bat.capacityPerBatteryKwh).toFixed(1));
+      items.push({
+        productId: prod?.id || bat.productId || `cmp-battery-${idx + 1}`,
+        sku: prod?.sku,
+        name: `البطاريات (${bat.type === 'High Voltage' ? 'HV' : bat.type === 'Storage Cabinet' ? 'Cabinet' : 'LV'}): ${[bat.brand, bat.model].filter(Boolean).join(' ')} (${bat.capacityPerBatteryKwh} kWh)`.trim(),
+        description: `${bat.quantity} × ${bat.capacityPerBatteryKwh} kWh = ${totalEntryKwh} kWh إجمالي التخزين`,
+        warranty: prod?.warranty || '5 سنوات',
+        qty: bat.quantity,
+        price: unitPrice,
+        costPriceSnapshot: costSnap,
+        sellingPriceSnapshot: unitPrice,
+        category: 'batteries',
+        brand: bat.brand || prod?.brand,
+        model: bat.model || prod?.model,
+        unit: prod?.unit || 'وحدة',
+      });
+    });
+  }
+
+  if ((offer.bmsCount || 0) > 0) {
+    const prod = resolveProductByIdOrName(products, 'mts-bat-bms-hv');
+    const unitPrice = (offer.bmsUnitPriceIls || 0) > 0 ? Number(offer.bmsUnitPriceIls) : prod?.sellingPrice || BMS_SELL_PRICE_ILS;
+    items.push({
+      productId: prod?.id || 'mts-bat-bms-hv',
+      sku: prod?.sku,
+      name: prod?.name || 'وحدة تحكم وإدارة البطاريات (BMS HV)',
+      description: 'وحدة إدارة وحماية للبطاريات عالية الفولتية',
+      warranty: prod?.warranty || '5 سنوات',
+      qty: Number(offer.bmsCount) || 1,
+      price: unitPrice,
+      costPriceSnapshot: prod ? Number(prod.costPrice || prod.supplierPrice || unitPrice) : unitPrice,
+      sellingPriceSnapshot: unitPrice,
+      category: 'batteries',
+      unit: prod?.unit || 'وحدة',
+    });
+  }
+
+  if (!hasCabinetInBatteries && (offer.cabinetCount || 0) > 0) {
+    const prod = resolveProductByIdOrName(products, 'mts-bat-cab-lvtopsun');
+    const unitPrice = (offer.cabinetUnitPriceIls || 0) > 0 ? Number(offer.cabinetUnitPriceIls) : prod?.sellingPrice || CABINET_SELL_PRICE_ILS;
+    items.push({
+      productId: prod?.id || 'mts-bat-cab-lvtopsun',
+      sku: prod?.sku,
+      name: prod?.name || 'خزانة تجميع البطاريات (Storage Cabinet)',
+      description: 'خزانة مخصصة لتجميع البطاريات وتنظيم التوصيلات',
+      warranty: prod?.warranty || '5 سنوات',
+      qty: Number(offer.cabinetCount) || 1,
+      price: unitPrice,
+      costPriceSnapshot: prod ? Number(prod.costPrice || prod.supplierPrice || unitPrice) : unitPrice,
+      sellingPriceSnapshot: unitPrice,
+      category: 'batteries',
+      unit: prod?.unit || 'خزانة',
+    });
+  }
+
+  (offer.customExtraItems || []).forEach((extra, idx) => {
+    if (extra.quantity <= 0) return;
+    const prod = extra.productId ? resolveProductByIdOrName(products, extra.productId) : undefined;
+    const unitPrice = extra.unitPriceIls > 0 ? extra.unitPriceIls : prod?.sellingPrice || 0;
+    const mappedCategory: Product['category'] =
+      extra.bosCategory === 'mounting' || extra.bosCategory === 'iron_metal' || extra.category === 'mounting'
+        ? 'mounting'
+        : extra.bosCategory === 'dc_breakers' ||
+            extra.bosCategory === 'ac_breakers' ||
+            extra.bosCategory === 'protection' ||
+            extra.bosCategory === 'distribution_boards' ||
+            extra.category === 'breakers'
+          ? 'breakers'
+          : extra.bosCategory === 'cables' || extra.bosCategory === 'connectors' || extra.category === 'cables'
+            ? 'cables'
+            : 'accessories';
+    items.push({
+      productId:
+        prod?.id ||
+        extra.productId ||
+        (extra.id?.startsWith('bos-') ? extra.id : `cmp-extra-${idx + 1}`),
+      sku: prod?.sku,
+      name: extra.name,
+      description: extra.bosCategory ? `مستلزمات (${extra.bosCategory})` : 'مكون إضافي',
+      warranty: prod?.warranty || 'حسب كفالة المصنع',
+      qty: extra.quantity,
+      price: unitPrice,
+      costPriceSnapshot: prod ? Number(prod.costPrice || prod.supplierPrice || unitPrice) : unitPrice,
+      sellingPriceSnapshot: unitPrice,
+      category: mappedCategory,
+      unit: extra.unit || prod?.unit || 'قطعة',
+      isCustom: extra.isCustom || !prod,
+    });
+  });
+
+  // Categorized BOS cost buckets (non-inventory service/cost items prefixed bos- so warehouse reservation skips them)
+  const addBosBucket = (
+    id: string,
+    name: string,
+    category: Product['category'],
+    amount?: number
+  ) => {
+    const val = Math.max(0, Number(amount) || 0);
+    if (val <= 0) return;
+    items.push({
+      productId: id,
+      name,
+      description: name,
+      warranty: 'حسب العقد',
+      qty: 1,
+      price: val,
+      costPriceSnapshot: val,
+      sellingPriceSnapshot: val,
+      category,
+      isCustom: true,
+      unit: 'مقطوعية',
+    });
+  };
+
+  addBosBucket('bos-iron', 'الهياكل المعدنية والحديد والتثبيت', 'mounting', offer.ironAndMountingCostIls);
+  addBosBucket('bos-breakers', 'القواطع ولوحات التوزيع والحماية AC/DC', 'breakers', offer.breakersAndAccessoriesCostIls);
+  addBosBucket('bos-cables', 'الكوابل والتوصيلات والموصلات', 'cables', offer.cablesCostIls);
+  addBosBucket('bos-install', 'مواد التركيب والعمالة والهندسة', 'accessories', offer.installationAndLaborCostIls);
+  addBosBucket('bos-extra', 'تكاليف إضافية ونقل', 'accessories', offer.additionalCostsIls);
+
+  return items;
+}
+
 export function buildContractDraftFromQuotation(
   q: SavedQuotation,
   vatRate = 16,
-  overrideVersionNo?: number
+  overrideVersionNo?: number,
+  products: Product[] = []
 ): QuotationContractDraft {
   const chosenVer =
     overrideVersionNo && q.versions
       ? q.versions.find((v) => v.version === overrideVersionNo)
       : q.versions?.find((v) => v.version === (q.currentVersion || 1));
 
-  const items = chosenVer?.items && chosenVer.items.length > 0 ? chosenVer.items : q.items;
+  const rawItems = chosenVer?.items && chosenVer.items.length > 0 ? chosenVer.items : q.items;
   const discount = chosenVer ? chosenVer.discount : q.discount;
   const taxMode = chosenVer ? chosenVer.taxMode : q.taxMode;
   const pricing = chosenVer?.pricing || q.pricing;
   const systemSpec = chosenVer?.system || q.systemSpec;
   const notes = chosenVer ? chosenVer.notes : q.notes;
-  const financials = resolveQuotationFinancials(
-    {
-      items,
-      discount,
+  const isComparison = chosenVer?.isComparisonOffer ?? q.isComparisonOffer;
+  const offers = chosenVer?.comparisonOffers ?? q.comparisonOffers;
+
+  let items = rawItems;
+  let comparisonOffer: QuotationComparisonOffer | undefined;
+  let totalAmountIls = 0;
+
+  if (items.length === 0 && isComparison && offers && offers.length > 0) {
+    const rawPrimary = getPrimaryComparisonOffer(offers)!;
+    comparisonOffer = recalculateSolarOption(rawPrimary, products, {
       taxMode,
-      pricing,
-      extraCharges: chosenVer?.extraCharges ?? q.extraCharges,
-      isComparisonOffer: chosenVer?.isComparisonOffer ?? q.isComparisonOffer,
-      comparisonOffers: chosenVer?.comparisonOffers ?? q.comparisonOffers,
-    },
-    vatRate
-  );
-  const totalAmountIls = roundMoney(financials.finalTotal);
+      vatRatePercent: vatRate,
+      kwhTariffIls: q.kwhTariffIls,
+    });
+    items = extractItemsFromComparisonOffer(comparisonOffer, products);
+    totalAmountIls = roundMoney(comparisonOffer.finalPriceIls);
+  } else {
+    const financials = resolveQuotationFinancials(
+      {
+        items,
+        discount,
+        taxMode,
+        pricing,
+        extraCharges: chosenVer?.extraCharges ?? q.extraCharges,
+        isComparisonOffer: isComparison,
+        comparisonOffers: offers,
+      },
+      vatRate
+    );
+    totalAmountIls = roundMoney(financials.finalTotal);
+  }
 
   return {
     quotationId: q.id,
@@ -3105,17 +3594,28 @@ export function buildContractDraftFromQuotation(
     clientPhone: chosenVer?.customer.phone || q.clientPhone || undefined,
     clientAddress: chosenVer?.customer.location || q.clientAddress || undefined,
     clientEmail: chosenVer?.customer.email || q.clientEmail || undefined,
-    projectName: chosenVer?.projectName || q.projectName || `منظومة عرض رقم ${q.quotationNumber}`,
+    projectName:
+      chosenVer?.projectName ||
+      q.projectName ||
+      comparisonOffer?.commercialName ||
+      comparisonOffer?.technicalName ||
+      `منظومة عرض رقم ${q.quotationNumber}`,
     totalAmountIls,
     items: items.map((it) => ({ ...it })),
-    voltageClass:
-      systemSpec?.battery?.type === 'High Voltage'
+    voltageClass: comparisonOffer
+      ? comparisonOffer.batteryType === 'High Voltage'
+        ? 'HV'
+        : comparisonOffer.batteryType === 'Low Voltage'
+          ? 'LV'
+          : undefined
+      : systemSpec?.battery?.type === 'High Voltage'
         ? 'HV'
         : systemSpec?.battery?.type === 'Low Voltage'
           ? 'LV'
           : undefined,
-    systemType: systemSpec?.systemType,
+    systemType: comparisonOffer?.systemType || systemSpec?.systemType,
     systemSpec,
+    comparisonOffer,
     pricing,
     discount,
     taxMode,
@@ -3124,9 +3624,10 @@ export function buildContractDraftFromQuotation(
     extraCharges: chosenVer?.extraCharges ?? q.extraCharges,
     paymentTerms: chosenVer?.paymentTerms ?? q.paymentTerms,
     deliveryTerms: chosenVer?.deliveryTerms ?? q.deliveryTerms,
-    warrantyTerms: q.warrantyTerms,
+    warrantyTerms: comparisonOffer?.warrantySummary || q.warrantyTerms,
     notes: [
       notes,
+      comparisonOffer?.keySpecsSummary ? `مواصفات النظام: ${comparisonOffer.keySpecsSummary}` : '',
       chosenVer?.paymentTerms || q.paymentTerms ? `شروط الدفع: ${chosenVer?.paymentTerms || q.paymentTerms}` : '',
       chosenVer?.deliveryTerms || q.deliveryTerms ? `شروط التسليم والتركيب: ${chosenVer?.deliveryTerms || q.deliveryTerms}` : '',
     ]

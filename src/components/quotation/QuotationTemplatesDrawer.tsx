@@ -1,8 +1,10 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   BookmarkPlus,
   CheckCircle2,
   Layers,
+  RefreshCw,
   Search,
   Sparkles,
   Trash2,
@@ -10,11 +12,15 @@ import {
   X,
 } from 'lucide-react';
 import {
+  CompanyPricingSettings,
+  EnergySettings,
   Product,
+  QuotationComparisonOffer,
   QuotationExtraCharges,
   QuotationItem,
   QuotationProductGroup,
   QuotationTemplateBundle,
+  SavedOptionTemplateRecord,
 } from '../../types';
 import {
   computeQuotationTotals,
@@ -24,6 +30,12 @@ import {
   saveQuotationTemplate,
   sumQuotationExtraCharges,
 } from '../../services/quotationWorkflow';
+import {
+  deleteOptionTemplate,
+  instantiateOptionFromTemplate,
+  saveOptionTemplate,
+  subscribeOptionTemplates,
+} from '../../services/optionTemplateService';
 
 interface QuotationTemplatesDrawerProps {
   products?: Product[];
@@ -42,6 +54,15 @@ interface QuotationTemplatesDrawerProps {
   formatMoney: (ils: number) => string;
   onApplyTemplate: (bundle: QuotationTemplateBundle) => void;
   onNotify: (msg: string) => void;
+  // Option-level comparison templates
+  initialTab?: 'bundles' | 'options';
+  comparisonOffers?: QuotationComparisonOffer[];
+  energySettings?: EnergySettings;
+  pricingConfig?: CompanyPricingSettings;
+  reservedByProductId?: Record<string, number>;
+  kwhTariffIls?: number;
+  actorName?: string;
+  onInsertComparisonOption?: (offer: QuotationComparisonOffer, warningText?: string) => void;
 }
 
 type TemplateCategoryFilter = 'all' | NonNullable<QuotationTemplateBundle['category']>;
@@ -97,7 +118,7 @@ const CATEGORY_BADGE_MAP: Record<
 };
 
 export const QuotationTemplatesDrawer: React.FC<QuotationTemplatesDrawerProps> = ({
-  products,
+  products = [],
   currentProjectName,
   currentSystemDescription,
   currentItems,
@@ -113,16 +134,42 @@ export const QuotationTemplatesDrawer: React.FC<QuotationTemplatesDrawerProps> =
   formatMoney,
   onApplyTemplate,
   onNotify,
+  initialTab = 'bundles',
+  comparisonOffers = [],
+  energySettings,
+  pricingConfig,
+  reservedByProductId = {},
+  kwhTariffIls = 0.75,
+  actorName,
+  onInsertComparisonOption,
 }) => {
+  const [activeTab, setActiveTab] = useState<'bundles' | 'options'>(initialTab);
   const [templates, setTemplates] = useState<QuotationTemplateBundle[]>(() =>
     loadQuotationTemplates()
   );
+  const [optionTemplates, setOptionTemplates] = useState<SavedOptionTemplateRecord[]>([]);
+  const [refreshLivePrices, setRefreshLivePrices] = useState(true);
+  const [selectedOfferToSaveId, setSelectedOfferToSaveId] = useState(
+    () => comparisonOffers[0]?.id || ''
+  );
+  const [optTplName, setOptTplName] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<TemplateCategoryFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [newTplName, setNewTplName] = useState('');
   const [newTplDesc, setNewTplDesc] = useState('');
   const [newTplCat, setNewTplCat] = useState<NonNullable<QuotationTemplateBundle['category']>>('custom');
   const [showSaveForm, setShowSaveForm] = useState(false);
+
+  useEffect(() => {
+    const unsub = subscribeOptionTemplates(setOptionTemplates);
+    return () => unsub();
+  }, []);
+
+  useEffect(() => {
+    if (comparisonOffers.length > 0 && !comparisonOffers.some((o) => o.id === selectedOfferToSaveId)) {
+      setSelectedOfferToSaveId(comparisonOffers[0].id);
+    }
+  }, [comparisonOffers, selectedOfferToSaveId]);
 
   const categoryCounts = useMemo(() => {
     const counts: Record<string, number> = { all: templates.length };
@@ -187,29 +234,216 @@ export const QuotationTemplatesDrawer: React.FC<QuotationTemplatesDrawerProps> =
     onNotify(`تم حذف القالب «${name}».`);
   };
 
+  const handleSaveOptionTemplate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const targetOffer = comparisonOffers.find((o) => o.id === selectedOfferToSaveId) || comparisonOffers[0];
+    if (!targetOffer) return;
+    const saved = await saveOptionTemplate({
+      name: optTplName.trim() || targetOffer.commercialName || targetOffer.title,
+      offer: targetOffer,
+      createdBy: actorName,
+    });
+    setOptTplName('');
+    onNotify(`تم حفظ قالب الخيار «${saved.name}» بنجاح.`);
+  };
+
+  const handleDeleteOptionTemplate = async (id: string, name: string) => {
+    await deleteOptionTemplate(id);
+    onNotify(`تم حذف قالب الخيار «${name}».`);
+  };
+
+  const handleApplyOptionTemplate = (tpl: SavedOptionTemplateRecord) => {
+    const res = instantiateOptionFromTemplate(tpl, products, {
+      indexNum: comparisonOffers.length + 1,
+      refreshProductPricesFromInventory: refreshLivePrices,
+      pricingConfig,
+      energySettings,
+      reservedByProductId,
+      kwhTariffIls,
+    });
+    const alerts: string[] = [];
+    if (res.missingProducts.length > 0) {
+      alerts.push(`أصناف غير موجودة بالمخزون: ${res.missingProducts.join('، ')}`);
+    }
+    if (res.inactiveProducts.length > 0) {
+      alerts.push(`أصناف غير نشطة: ${res.inactiveProducts.join('، ')}`);
+    }
+    onInsertComparisonOption?.(res.offer, alerts.length > 0 ? alerts.join(' · ') : undefined);
+  };
+
   return (
     <div className="space-y-3 text-xs">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h4 className="font-black text-white flex items-center gap-1.5">
-            <Sparkles className="w-4 h-4 text-amber-400" />
-            <span>قوالب وباقات العروض الجاهزة ({templates.length})</span>
-          </h4>
-          <p className="text-[11px] text-slate-400">
-            أنظمة متكاملة من أصناف المستودع الفعلي، طبّق أي باقة بضغطة واحدة أو احفظ العرض الحالي كقالب.
-          </p>
+      {onInsertComparisonOption && (
+        <div className="grid grid-cols-2 bg-slate-950 border border-slate-800 rounded-xl p-1 gap-1 text-[11px]">
+          <button
+            type="button"
+            onClick={() => setActiveTab('bundles')}
+            className={`py-1.5 rounded-lg font-bold transition ${
+              activeTab === 'bundles'
+                ? 'bg-[#2457C5] text-white'
+                : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            قوالب العروض الكاملة ({templates.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('options')}
+            className={`py-1.5 rounded-lg font-bold transition ${
+              activeTab === 'options'
+                ? 'bg-[#2457C5] text-white'
+                : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            قوالب خيارات المقارنة ({optionTemplates.length})
+          </button>
         </div>
+      )}
 
-        <button
-          type="button"
-          disabled={currentItems.length === 0}
-          onClick={() => setShowSaveForm((p) => !p)}
-          className="min-h-[38px] px-3 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 font-bold flex items-center gap-1.5 disabled:opacity-45 whitespace-nowrap"
-        >
-          <BookmarkPlus className="w-3.5 h-3.5" />
-          <span>حفظ العرض كقالب</span>
-        </button>
-      </div>
+      {activeTab === 'options' && onInsertComparisonOption ? (
+        <div className="space-y-3">
+          {comparisonOffers.length > 0 && (
+            <form
+              onSubmit={handleSaveOptionTemplate}
+              className="bg-slate-950 border border-[#2457C5]/40 rounded-xl p-3 space-y-2"
+            >
+              <div className="font-bold text-sky-300 flex items-center gap-1.5">
+                <BookmarkPlus className="w-3.5 h-3.5" />
+                <span>حفظ خيار من العرض الحالي كقالب متكرر</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <select
+                  value={selectedOfferToSaveId}
+                  onChange={(e) => setSelectedOfferToSaveId(e.target.value)}
+                  className="min-h-[36px] bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-white"
+                >
+                  {comparisonOffers.map((o) => (
+                    <option key={o.id} value={o.id}>
+                      {o.label} — {o.commercialName || o.title}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  value={optTplName}
+                  onChange={(e) => setOptTplName(e.target.value)}
+                  placeholder="اسم القالب (اختياري)..."
+                  className="min-h-[36px] bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1 text-white"
+                />
+              </div>
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  className="min-h-[34px] px-3 py-1 rounded-lg bg-[#2457C5] hover:bg-[#1e4ab0] text-white font-bold"
+                >
+                  حفظ قالب الخيار
+                </button>
+              </div>
+            </form>
+          )}
+
+          <label className="flex items-center justify-between gap-2 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 cursor-pointer">
+            <span className="flex items-center gap-1.5 text-slate-200 font-bold">
+              <RefreshCw className="w-3.5 h-3.5 text-emerald-400" />
+              <span>تحديث أسعار المعدات تلقائياً من المخزون عند الإدراج</span>
+            </span>
+            <input
+              type="checkbox"
+              checked={refreshLivePrices}
+              onChange={(e) => setRefreshLivePrices(e.target.checked)}
+              className="accent-[#2457C5] w-4 h-4"
+            />
+          </label>
+
+          {optionTemplates.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-slate-800 bg-slate-950/60 p-5 text-center text-slate-400">
+              لا توجد قوالب خيارات محفوظة بعد. احفظ أي خيار لاستخدامه فوراً في عروض أخرى.
+            </div>
+          ) : (
+            <div className="space-y-2 max-h-[380px] overflow-y-auto pr-0.5">
+              {optionTemplates.map((tpl) => {
+                const missingCount = [
+                  ...(tpl.offerSnapshot.panels || []).map((p) => p.productId),
+                  ...(tpl.offerSnapshot.inverters || []).map((i) => i.productId),
+                  ...(tpl.offerSnapshot.batteries || []).map((b) => b.productId),
+                ]
+                  .filter(Boolean)
+                  .filter((pid) => !products.some((p) => p.id === pid && p.active !== false)).length;
+
+                return (
+                  <div
+                    key={tpl.id}
+                    className="rounded-xl border border-slate-800 hover:border-[#2457C5]/60 bg-slate-950/90 p-3 space-y-2"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-black text-white text-xs truncate">{tpl.name}</div>
+                        <div className="text-[10px] text-slate-400 truncate mt-0.5">
+                          {tpl.systemType} · {tpl.phaseType} · {tpl.capacityKw} kWp ·{' '}
+                          {tpl.offerSnapshot.batteryKwh > 0
+                            ? `${tpl.offerSnapshot.batteryKwh} kWh`
+                            : 'بدون بطاريات'}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteOptionTemplate(tpl.id, tpl.name)}
+                        className="p-1.5 rounded-lg bg-rose-500/10 text-rose-400 hover:bg-rose-500/20 shrink-0"
+                        title="حذف القالب"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    {missingCount > 0 && (
+                      <div className="text-[10px] text-amber-300 flex items-center gap-1">
+                        <AlertTriangle className="w-3 h-3 shrink-0" />
+                        <span>يحتوي على {missingCount} صنف غير نشط أو غير موجود بالمخزون</span>
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-800/80">
+                      <span className="font-mono font-bold text-emerald-300">
+                        {formatMoney(tpl.offerSnapshot.finalPriceIls || 0)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleApplyOptionTemplate(tpl)}
+                        className="min-h-[32px] px-3 py-1 rounded-lg bg-[#2457C5] hover:bg-[#1e4ab0] text-white font-bold flex items-center gap-1"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>إدراج للمقارنة</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ) : (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h4 className="font-black text-white flex items-center gap-1.5">
+                <Sparkles className="w-4 h-4 text-amber-400" />
+                <span>قوالب وباقات العروض الجاهزة ({templates.length})</span>
+              </h4>
+              <p className="text-[11px] text-slate-400">
+                أنظمة متكاملة من أصناف المستودع الفعلي، طبّق أي باقة بضغطة واحدة أو احفظ العرض الحالي كقالب.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              disabled={currentItems.length === 0}
+              onClick={() => setShowSaveForm((p) => !p)}
+              className="min-h-[38px] px-3 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 font-bold flex items-center gap-1.5 disabled:opacity-45 whitespace-nowrap"
+            >
+              <BookmarkPlus className="w-3.5 h-3.5" />
+              <span>حفظ العرض كقالب</span>
+            </button>
+          </div>
 
       {showSaveForm && (
         <form
@@ -424,6 +658,8 @@ export const QuotationTemplatesDrawer: React.FC<QuotationTemplatesDrawerProps> =
           })
         )}
       </div>
+        </>
+      )}
     </div>
   );
 };

@@ -484,6 +484,23 @@ service cloud.firestore {
         && isNonEmptyStr(d.name, 160);
     }
 
+    function isValidOptionTemplate(d) {
+      return d.keys().hasAll(['id', 'workspaceId', 'name', 'offerSnapshot', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly([
+          'id', 'workspaceId', 'name', 'nameEn', 'description', 'systemType', 'phaseType',
+          'capacityKw', 'offerSnapshot', 'tags', 'createdBy', 'createdAtIso',
+          'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyStr(d.name, 160)
+        && (!('nameEn' in d) || isOptStr(d.nameEn, 160))
+        && (!('description' in d) || isOptStr(d.description, 400))
+        && (!('systemType' in d) || d.systemType in ['On-Grid', 'Hybrid', 'Off-Grid'])
+        && (!('phaseType' in d) || d.phaseType in ['1-Phase', '3-Phase'])
+        && (!('capacityKw' in d) || isFiniteNum(d.capacityKw, 0, 10000))
+        && d.offerSnapshot is map
+        && (!('tags' in d) || (d.tags is list && d.tags.size() <= 15));
+    }
+
     function isValidEnergySettings(d) {
       return d.keys().hasAll([
           'id', 'workspaceId', 'defaultKwhPrice', 'defaultPanelWattage',
@@ -492,14 +509,15 @@ service cloud.firestore {
         && d.keys().hasOnly([
           'id', 'workspaceId', 'defaultKwhPrice', 'defaultPanelWattage',
           'panelModels', 'inverterModels', 'batteryModels', 'production',
-          'profitRules', 'coefficients', 'updatedAtIso', 'updatedBy',
+          'profitRules', 'coefficients', 'presetRules', 'updatedAtIso', 'updatedBy',
           'createdAt', 'updatedAt'
         ])
         && isFiniteNum(d.defaultKwhPrice, 0.05, 50)
         && isFiniteNum(d.defaultPanelWattage, 50, 2000)
         && d.panelModels is list && d.panelModels.size() <= 60
         && d.inverterModels is list && d.inverterModels.size() <= 100
-        && d.batteryModels is list && d.batteryModels.size() <= 100;
+        && d.batteryModels is list && d.batteryModels.size() <= 100
+        && (!('presetRules' in d) || d.presetRules is map);
     }
 
     function isValidAiUsageLogCreate(d, logId) {
@@ -821,6 +839,13 @@ service cloud.firestore {
       allow get, list: if isViewerOrAbove();
       allow create: if isEditorOrAbove() && hasErpEnvelopeCreate(incoming(), docId) && isValidWizardTemplate(incoming());
       allow update: if isEditorOrAbove() && hasErpEnvelopeUpdate(incoming(), docId) && isValidWizardTemplate(incoming());
+      allow delete: if isAdminOrSuperAdmin();
+    }
+
+    match /erp_option_templates/{docId} {
+      allow get, list: if isViewerOrAbove();
+      allow create: if isEditorOrAbove() && hasErpEnvelopeCreate(incoming(), docId) && isValidOptionTemplate(incoming());
+      allow update: if isEditorOrAbove() && hasErpEnvelopeUpdate(incoming(), docId) && isValidOptionTemplate(incoming());
       allow delete: if isAdminOrSuperAdmin();
     }
 

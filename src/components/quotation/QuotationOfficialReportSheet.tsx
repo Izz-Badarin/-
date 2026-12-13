@@ -11,6 +11,8 @@ import {
   getQuotationExpiryDate,
   hasLegacyServiceItems,
   normalizeOfferBatteries,
+  normalizeOfferInverters,
+  normalizeOfferPanels,
   recalculateSolarOption,
   resolveQuotationFinancials,
   sanitizeQuotationNotes,
@@ -204,28 +206,33 @@ export const QuotationOfficialReportSheet: React.FC<QuotationOfficialReportSheet
     if (list.length === 0 && quotation.isComparisonOffer && normalizedComparisonOffers.length === 1) {
       const onlyOffer = normalizedComparisonOffers[0];
       const batMeta = normalizeOfferBatteries(onlyOffer);
-      if (onlyOffer.panelCount > 0) {
+      const panelLines = normalizeOfferPanels(onlyOffer);
+      const inverterLines = normalizeOfferInverters(onlyOffer);
+      panelLines.forEach((pan, pIdx) => {
+        if (pan.quantity <= 0) return;
+        const entryKwp = Number(((pan.quantity * pan.powerW) / 1000).toFixed(2));
         list.push({
-          productId: onlyOffer.panelProductId || 'cmp-panel',
-          name: `${onlyOffer.panelBrand} ${onlyOffer.panelPowerW}W`,
+          productId: pan.productId || `cmp-panel-${pIdx}`,
+          name: `${pan.brand} ${pan.model || ''} ${pan.powerW}W`.trim(),
           description: isEn
-            ? `Solar PV Array — ${onlyOffer.panelCount} panels × ${onlyOffer.panelPowerW}W (${onlyOffer.capacityKw} kWp)`
-            : `ألواح طاقة شمسية — ${onlyOffer.panelCount} لوح × ${onlyOffer.panelPowerW}W (${onlyOffer.capacityKw} kWp)`,
+            ? `Solar PV Array — ${pan.quantity} panels × ${pan.powerW}W (${entryKwp} kWp)`
+            : `ألواح طاقة شمسية — ${pan.quantity} لوح × ${pan.powerW}W (${entryKwp} kWp)`,
           warranty: isEn ? '12 yrs product + 25 yrs performance' : '12 سنة مصنعية + 25 سنة إنتاج',
-          qty: onlyOffer.panelCount,
-          price: onlyOffer.panelUnitPriceIls || 0,
+          qty: pan.quantity,
+          price: pan.unitPriceIls || 0,
         });
-      }
-      if (onlyOffer.inverterLabel) {
+      });
+      inverterLines.forEach((inv, iIdx) => {
+        if (inv.quantity <= 0) return;
         list.push({
-          productId: onlyOffer.inverterProductId || 'cmp-inverter',
-          name: onlyOffer.inverterLabel,
-          description: `${onlyOffer.systemType} · ${onlyOffer.phaseType}`,
+          productId: inv.productId || `cmp-inverter-${iIdx}`,
+          name: `${inv.brand} ${inv.model} (${inv.powerKw} kW)`.trim(),
+          description: `${onlyOffer.systemType} · ${inv.phase || onlyOffer.phaseType}`,
           warranty: isEn ? '5 yrs manufacturer warranty' : '5 سنوات كفالة مصنعية',
-          qty: Math.max(1, onlyOffer.inverterQty || 1),
-          price: onlyOffer.inverterUnitPriceIls || 0,
+          qty: inv.quantity,
+          price: inv.unitPriceIls || 0,
         });
-      }
+      });
       batMeta.entries.forEach((b, idx) => {
         list.push({
           productId: b.productId || `cmp-bat-${idx}`,
@@ -244,9 +251,31 @@ export const QuotationOfficialReportSheet: React.FC<QuotationOfficialReportSheet
           name: isEn ? 'High-Voltage Battery Management Unit (BMS)' : 'وحدة إدارة البطاريات BMS (High Voltage)',
           warranty: isEn ? '5 yrs' : '5 سنوات',
           qty: onlyOffer.bmsCount || 1,
-          price: 0,
+          price: onlyOffer.bmsUnitPriceIls || 0,
         });
       }
+      if ((onlyOffer.cabinetCount || 0) > 0 && !batMeta.entries.some((e) => e.type === 'Storage Cabinet')) {
+        list.push({
+          productId: 'cmp-cabinet',
+          name: isEn ? 'Battery Storage Cabinet' : 'خزانة تجميع البطاريات',
+          warranty: isEn ? '5 yrs' : '5 سنوات',
+          qty: onlyOffer.cabinetCount || 1,
+          price: onlyOffer.cabinetUnitPriceIls || 0,
+        });
+      }
+      (onlyOffer.customExtraItems || []).forEach((extra, eIdx) => {
+        if (extra.quantity <= 0) return;
+        list.push({
+          productId: extra.productId || `cmp-extra-${eIdx}`,
+          name: extra.name,
+          description: extra.bosCategory
+            ? isEn ? `BOS (${extra.bosCategory})` : `مستلزمات (${extra.bosCategory})`
+            : undefined,
+          warranty: isEn ? 'Standard warranty' : 'حسب مواصفات الوكيل',
+          qty: extra.quantity,
+          price: extra.unitPriceIls || 0,
+        });
+      });
       list.push({
         productId: 'cmp-turnkey-install',
         name: isEn
@@ -978,9 +1007,15 @@ export const QuotationOfficialReportSheet: React.FC<QuotationOfficialReportSheet
         </div>
         <div style={{ fontSize: compactMode ? '9.5px' : '10.5px', lineHeight: 1.7 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-            <span style={{ color: '#64748b' }}>{isEn ? 'Total Capacity:' : 'القدرة الإجمالية:'}</span>
+            <span style={{ color: '#64748b' }}>{isEn ? 'PV Array (DC):' : 'قدرة الألواح (DC):'}</span>
             <strong style={{ fontFamily: 'monospace', color: '#0f172a' }}>{sys.totalKwp} kWp</strong>
           </div>
+          {sys.inverterPowerKw > 0 && (
+            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+              <span style={{ color: '#64748b' }}>{isEn ? 'Inverter Power (AC):' : 'قدرة الانفيرتر (AC):'}</span>
+              <strong style={{ fontFamily: 'monospace', color: '#06294e' }}>{sys.inverterPowerKw} kW</strong>
+            </div>
+          )}
           <div style={{ display: 'flex', justifyContent: 'space-between' }}>
             <span style={{ color: '#64748b' }}>📈 {isEn ? 'Est. Production:' : 'الإنتاج المتوقع:'}</span>
             <strong style={{ fontFamily: 'monospace', color: '#047857' }}>
@@ -1370,28 +1405,39 @@ export const QuotationOfficialReportSheet: React.FC<QuotationOfficialReportSheet
                       >
                         {isEn ? 'Comparison Criteria' : 'معيار المقارنة'}
                       </th>
-                      {chunk.map((offer, i) => (
-                        <th
-                          key={offer.id || i}
-                          style={{
-                            width: offerColWidth,
-                            backgroundColor: offer.isRecommended ? '#b45309' : '#0f172a',
-                            color: '#ffffff',
-                            padding: '7px 5px',
-                            textAlign: 'center',
-                            border: offer.isRecommended ? '2px solid #d97706' : '1px solid #1e293b',
-                            verticalAlign: 'top',
-                          }}
-                        >
-                          <div style={{ fontSize: '9.5px', opacity: 0.92, fontWeight: 700 }}>
-                            {offer.label || (isEn ? `Option ${i + 1}` : `الخيار ${i + 1}`)}
-                            {offer.isRecommended ? (isEn ? ' ★ Recommended' : ' ★ موصى به') : ''}
-                          </div>
-                          <div style={{ fontSize: chunk.length >= 4 ? '10.5px' : '11.5px', fontWeight: 900, marginTop: '2px' }}>
-                            {offer.title}
-                          </div>
-                        </th>
-                      ))}
+                      {chunk.map((offer, i) => {
+                        const displayName = offer.commercialName || offer.title;
+                        const techName = isEn
+                          ? offer.technicalNameEn || offer.technicalName || ''
+                          : offer.technicalName || '';
+                        return (
+                          <th
+                            key={offer.id || i}
+                            style={{
+                              width: offerColWidth,
+                              backgroundColor: offer.isRecommended ? '#b45309' : '#0f172a',
+                              color: '#ffffff',
+                              padding: '7px 5px',
+                              textAlign: 'center',
+                              border: offer.isRecommended ? '2px solid #d97706' : '1px solid #1e293b',
+                              verticalAlign: 'top',
+                            }}
+                          >
+                            <div style={{ fontSize: '9.5px', opacity: 0.92, fontWeight: 700 }}>
+                              {offer.label || (isEn ? `Option ${i + 1}` : `الخيار ${i + 1}`)}
+                              {offer.isRecommended ? (isEn ? ' ★ Recommended' : ' ★ موصى به') : ''}
+                            </div>
+                            <div style={{ fontSize: chunk.length >= 4 ? '10.5px' : '11.5px', fontWeight: 900, marginTop: '2px' }}>
+                              {displayName}
+                            </div>
+                            {techName && techName !== displayName && (
+                              <div style={{ fontSize: '8px', opacity: 0.85, fontWeight: 500, marginTop: '2px', lineHeight: 1.25 }}>
+                                {techName}
+                              </div>
+                            )}
+                          </th>
+                        );
+                      })}
                     </tr>
                   </thead>
                   <tbody>
@@ -1410,22 +1456,58 @@ export const QuotationOfficialReportSheet: React.FC<QuotationOfficialReportSheet
                         ),
                       },
                       {
-                        label: isEn ? 'Inverter Model & Power' : 'طراز وقدرة الانفيرتر',
-                        render: (o: (typeof chunk)[number]) => (
-                          <strong style={{ color: '#0f172a' }}>{o.inverterLabel || '—'}</strong>
-                        ),
+                        label: isEn ? 'Inverter(s) & AC Power' : 'الانفيرتر وقدرة AC',
+                        render: (o: (typeof chunk)[number]) => {
+                          const invList = normalizeOfferInverters(o);
+                          const totalInvKw = Number(
+                            invList.reduce((s, inv) => s + Math.max(0, inv.quantity) * Math.max(0, inv.powerKw), 0).toFixed(2)
+                          ) || o.inverterPowerKw || 0;
+                          return (
+                            <div>
+                              <strong style={{ fontFamily: 'monospace', color: '#06294e' }}>
+                                {totalInvKw > 0 ? `${totalInvKw} kW AC` : '—'}
+                              </strong>
+                              <div style={{ fontSize: '8.8px', color: '#0f172a', fontWeight: 700 }}>
+                                {invList.length > 0
+                                  ? invList.map((inv, idx) => (
+                                      <div key={inv.id || idx}>
+                                        {inv.quantity > 1 ? `${inv.quantity}× ` : ''}{[inv.brand, inv.model].filter(Boolean).join(' ')} ({inv.powerKw}kW)
+                                      </div>
+                                    ))
+                                  : o.inverterLabel || '—'}
+                              </div>
+                            </div>
+                          );
+                        },
                       },
                       {
-                        label: isEn ? 'Solar Panels & Array (kWp)' : 'الألواح والقدرة الكلية (kWp)',
+                        label: isEn ? 'Solar Panels & Array (kWp)' : 'الألواح وقدرة DC (kWp)',
                         render: (o: (typeof chunk)[number]) => {
+                          const panelList = normalizeOfferPanels(o);
+                          const invList = normalizeOfferInverters(o);
                           const kwp = computeSolarArrayKwp(o.panelCount, o.panelPowerW, o.capacityKw);
+                          const totalInvKw = Number(
+                            invList.reduce((s, inv) => s + Math.max(0, inv.quantity) * Math.max(0, inv.powerKw), 0).toFixed(2)
+                          ) || o.inverterPowerKw || 0;
+                          const dcAc = totalInvKw > 0 && kwp > 0 ? (kwp / totalInvKw).toFixed(2) : null;
                           return (
                             <div>
                               <strong style={{ fontFamily: 'monospace', fontSize: '11px', color: '#06294e' }}>
-                                {kwp} kWp
+                                {kwp} kWp DC
                               </strong>
-                              <div style={{ color: '#475569', fontSize: '9px' }}>
-                                {o.panelCount} × {o.panelPowerW}W ({o.panelBrand})
+                              {dcAc && (
+                                <span style={{ fontSize: '8.2px', color: '#0369a1', fontFamily: 'monospace', display: 'block' }}>
+                                  DC/AC: {dcAc}
+                                </span>
+                              )}
+                              <div style={{ color: '#475569', fontSize: '8.8px' }}>
+                                {panelList.length > 0
+                                  ? panelList.map((p, idx) => (
+                                      <div key={p.id || idx}>
+                                        {p.quantity} × {p.powerW}W ({p.brand})
+                                      </div>
+                                    ))
+                                  : `${o.panelCount} × ${o.panelPowerW}W (${o.panelBrand})`}
                               </div>
                             </div>
                           );
@@ -1502,13 +1584,24 @@ export const QuotationOfficialReportSheet: React.FC<QuotationOfficialReportSheet
                         },
                       },
                       {
-                        label: isEn ? 'Key Specs & Highlights' : 'المواصفات الفنية الرئيسية',
-                        render: (o: (typeof chunk)[number]) => (
-                          <span style={{ fontSize: '9px', color: '#334155' }}>
-                            {o.keySpecsSummary ||
-                              `${o.systemType} · ${o.phaseType} · ${o.bmsCount ? `BMS (${o.bmsCount}) · ` : ''}${isEn ? 'Full DC/AC Protection' : 'حماية DC/AC كاملة'}`}
-                          </span>
-                        ),
+                        label: isEn ? 'BOS, Protection & Scope' : 'مستلزمات التركيب والحماية (BOS)',
+                        render: (o: (typeof chunk)[number]) => {
+                          const extras = (o.customExtraItems || []).filter((x) => x.quantity > 0);
+                          return (
+                            <div style={{ fontSize: '8.8px', color: '#334155' }}>
+                              <div>
+                                {o.keySpecsSummary ||
+                                  `${o.systemType} · ${o.phaseType} · ${o.bmsCount ? `BMS (${o.bmsCount}) · ` : ''}${isEn ? 'Mounting, DC/AC Breakers, Cables & Install' : 'هياكل، قواطع DC/AC، كوابل وتركيب'}`}
+                              </div>
+                              {extras.length > 0 && (
+                                <div style={{ color: '#0369a1', fontWeight: 700, marginTop: '2px' }}>
+                                  + {extras.slice(0, 3).map((x) => `${x.quantity}× ${x.name}`).join(' · ')}
+                                  {extras.length > 3 ? ` (+${extras.length - 3})` : ''}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        },
                       },
                       {
                         label: isEn ? 'Est. Monthly Output & Savings' : 'الإنتاج والتوفير الشهري المتوقع',
@@ -1774,13 +1867,29 @@ export const QuotationOfficialReportSheet: React.FC<QuotationOfficialReportSheet
 
           const pageNumber = offerChunks.length + offerIdx + 1;
           const isFinalPage = pageNumber === totalReportPages;
+          const panelLines = normalizeOfferPanels(offer);
+          const inverterLines = normalizeOfferInverters(offer);
+          const totalInvAcKw =
+            Number(
+              inverterLines.reduce((s, inv) => s + Math.max(0, inv.quantity) * Math.max(0, inv.powerKw), 0).toFixed(2)
+            ) ||
+            offer.inverterPowerKw ||
+            0;
+          const totalInvUnits =
+            inverterLines.reduce((s, inv) => s + Math.max(0, inv.quantity), 0) ||
+            Math.max(1, offer.inverterQty || 1);
+          const displayTitle = offer.commercialName || offer.title;
+          const techTitle = isEn
+            ? offer.technicalNameEn || offer.technicalName || ''
+            : offer.technicalName || '';
+          const extrasList = (offer.customExtraItems || []).filter((x) => x.quantity > 0);
           const optionNarrative = isEn
-            ? `${offer.label || `Option ${offerIdx + 1}`} (${offer.title}) delivers a balanced ${offer.systemType} ${offer.phaseType} solar solution rated at ${arrayKwp} kWp with ${offer.inverterLabel || 'high-efficiency inverter'}${
+            ? `${offer.label || `Option ${offerIdx + 1}`} (${displayTitle}) delivers a balanced ${offer.systemType} ${offer.phaseType} solar solution with ${arrayKwp} kWp PV array and ${totalInvAcKw > 0 ? `${totalInvAcKw} kW AC` : ''} inverter${
                 bm.totalKwh > 0
-                  ? ` and ${bm.totalUnits} lithium batteries × ${bm.entries.length > 1 ? bm.entries.map((e) => `${e.capacityPerBatteryKwh} kWh`).join(' + ') : `${bm.primaryUnitKwh} kWh`} (${bm.totalKwh} kWh total storage)`
+                  ? ` plus ${bm.totalUnits} lithium batteries × ${bm.entries.length > 1 ? bm.entries.map((e) => `${e.capacityPerBatteryKwh} kWh`).join(' + ') : `${bm.primaryUnitKwh} kWh`} (${bm.totalKwh} kWh total storage)`
                   : ''
               }, generating an estimated ${monthlyKwh.toLocaleString('en-US')} kWh per month.`
-            : `يقدم ${offer.label || `الخيار ${offerIdx + 1}`} (${offer.title}) حلاً هندسياً متكاملاً بنظام ${offer.systemType === 'On-Grid' ? 'أون-جريد' : offer.systemType === 'Off-Grid' ? 'أوف-جريد' : 'هجين'} (${offer.phaseType === '3-Phase' ? '3 فاز' : '1 فاز'}) بقدرة ${arrayKwp} kWp مع انفيرتر ${offer.inverterLabel || 'عالي الكفاءة'}${
+            : `يقدم ${offer.label || `الخيار ${offerIdx + 1}`} (${displayTitle}) حلاً هندسياً متكاملاً بنظام ${offer.systemType === 'On-Grid' ? 'أون-جريد' : offer.systemType === 'Off-Grid' ? 'أوف-جريد' : 'هجين'} (${offer.phaseType === '3-Phase' ? '3 فاز' : '1 فاز'}) بقدرة ألواح ${arrayKwp} kWp وقدرة انفيرتر ${totalInvAcKw > 0 ? `${totalInvAcKw} kW AC` : offer.inverterLabel || 'عالي الكفاءة'}${
                 bm.totalKwh > 0
                   ? ` وعدد ${bm.totalUnits} بطارية تخزين (${bm.qtyCapTextAr})`
                   : ''
@@ -1843,10 +1952,15 @@ export const QuotationOfficialReportSheet: React.FC<QuotationOfficialReportSheet
                       </span>
                     </div>
                     <div style={{ fontSize: '15px', fontWeight: 900, marginTop: '3px' }}>
-                      {offer.title}
+                      {displayTitle}
                     </div>
-                    <div style={{ fontSize: '9.5px', color: '#cbd5e1', marginTop: '2px' }}>
-                      {offer.systemType} · {isEn ? offer.phaseType : offer.phaseType === '3-Phase' ? '3 فاز' : '1 فاز'} · {arrayKwp} kWp ·{' '}
+                    {techTitle && techTitle !== displayTitle && (
+                      <div style={{ fontSize: '9px', color: '#fde68a', marginTop: '1px' }}>
+                        {techTitle}
+                      </div>
+                    )}
+                    <div style={{ fontSize: '9.5px', color: '#cbd5e1', marginTop: '2px', fontFamily: 'monospace' }}>
+                      {offer.systemType} · {isEn ? offer.phaseType : offer.phaseType === '3-Phase' ? '3 فاز' : '1 فاز'} · PV: {arrayKwp} kWp · AC: {totalInvAcKw} kW ·{' '}
                       {bm.totalKwh > 0 ? bm.qtyCapTextAr : isEn ? 'No Batteries' : 'بدون بطاريات'}
                     </div>
                   </div>
@@ -1904,32 +2018,53 @@ export const QuotationOfficialReportSheet: React.FC<QuotationOfficialReportSheet
                 >
                   {/* Panels Card */}
                   <div style={{ border: '1px solid #cbd5e1', borderRadius: '8px', padding: '7px 9px', backgroundColor: '#ffffff' }}>
-                    <div style={{ fontSize: '9.5px', fontWeight: 900, color: '#06294e', borderBottom: '1px solid #e2e8f0', paddingBottom: '3px', marginBottom: '4px' }}>
-                      ☀️ {isEn ? 'Solar PV Array' : 'مصفوفة الألواح الشمسية'}
+                    <div style={{ fontSize: '9.5px', fontWeight: 900, color: '#06294e', borderBottom: '1px solid #e2e8f0', paddingBottom: '3px', marginBottom: '4px', display: 'flex', justifyContent: 'space-between' }}>
+                      <span>☀️ {isEn ? 'Solar PV Array' : 'مصفوفة الألواح'}</span>
+                      <span style={{ fontFamily: 'monospace', color: '#0369a1' }}>{arrayKwp} kWp</span>
                     </div>
-                    <div style={{ fontSize: '10.5px', fontWeight: 800, color: '#0f172a' }}>{offer.panelBrand}</div>
-                    <div style={{ fontSize: '9.5px', color: '#475569', marginTop: '2px', fontFamily: 'monospace' }}>
-                      {offer.panelCount} {isEn ? 'Panels' : 'لوح'} × {offer.panelPowerW}W
-                    </div>
-                    <div style={{ fontSize: '11px', fontWeight: 900, color: '#0369a1', marginTop: '3px', fontFamily: 'monospace' }}>
-                      {isEn ? 'Array:' : 'القدرة:'} {arrayKwp} kWp
+                    <div style={{ fontSize: '9.2px', color: '#0f172a', lineHeight: 1.4 }}>
+                      {panelLines.length > 0 ? (
+                        panelLines.map((pan, pIdx) => (
+                          <div key={pan.id || pIdx} style={{ marginBottom: pIdx < panelLines.length - 1 ? '3px' : 0 }}>
+                            <div style={{ fontWeight: 800 }}>{pan.brand} {pan.model || ''}</div>
+                            <div style={{ fontFamily: 'monospace', color: '#475569' }}>
+                              {pan.quantity} × {pan.powerW}W ({Number(((pan.quantity * pan.powerW) / 1000).toFixed(2))} kWp)
+                            </div>
+                          </div>
+                        ))
+                      ) : (
+                        <>
+                          <div style={{ fontWeight: 800 }}>{offer.panelBrand}</div>
+                          <div style={{ fontFamily: 'monospace', color: '#475569' }}>
+                            {offer.panelCount} × {offer.panelPowerW}W
+                          </div>
+                        </>
+                      )}
                     </div>
                   </div>
 
                   {/* Inverter Card */}
                   <div style={{ border: '1px solid #cbd5e1', borderRadius: '8px', padding: '7px 9px', backgroundColor: '#ffffff' }}>
-                    <div style={{ fontSize: '9.5px', fontWeight: 900, color: '#06294e', borderBottom: '1px solid #e2e8f0', paddingBottom: '3px', marginBottom: '4px' }}>
-                      ⚡ {isEn ? 'Inverter & Grid' : 'الانفيرتر ونظام الربط'}
+                    <div style={{ fontSize: '9.5px', fontWeight: 900, color: '#06294e', borderBottom: '1px solid #e2e8f0', paddingBottom: '3px', marginBottom: '4px', display: 'flex', justifyContent: 'space-between' }}>
+                      <span>⚡ {isEn ? 'Inverter (AC)' : 'الانفيرتر (AC)'}</span>
+                      <span style={{ fontFamily: 'monospace', color: '#06294e' }}>{totalInvAcKw} kW</span>
                     </div>
-                    <div style={{ fontSize: '10.5px', fontWeight: 800, color: '#0f172a' }}>
-                      {offer.inverterLabel || '—'}
+                    <div style={{ fontSize: '9.2px', color: '#0f172a', lineHeight: 1.4 }}>
+                      {inverterLines.length > 0 ? (
+                        inverterLines.map((inv, iIdx) => (
+                          <div key={inv.id || iIdx} style={{ marginBottom: iIdx < inverterLines.length - 1 ? '3px' : 0 }}>
+                            <div style={{ fontWeight: 800 }}>{[inv.brand, inv.model].filter(Boolean).join(' ')}</div>
+                            <div style={{ fontFamily: 'monospace', color: '#475569' }}>
+                              {inv.quantity} × {inv.powerKw} kW · {inv.phase || offer.phaseType}
+                            </div>
+                          </div>
+                        ))
+                      ) : (
+                        <div style={{ fontWeight: 800 }}>{offer.inverterLabel || '—'}</div>
+                      )}
                     </div>
-                    <div style={{ fontSize: '9.5px', color: '#475569', marginTop: '2px' }}>
-                      {isEn ? 'Units:' : 'العدد:'}{' '}
-                      <strong style={{ fontFamily: 'monospace' }}>{offer.inverterQty || 1}</strong> · {offer.systemType}
-                    </div>
-                    <div style={{ fontSize: '10px', fontWeight: 800, color: '#06294e', marginTop: '3px' }}>
-                      {isEn ? offer.phaseType : offer.phaseType === '3-Phase' ? '3 فاز (ثلاثي الطور)' : '1 فاز (أحادي الطور)'}
+                    <div style={{ fontSize: '8.8px', color: '#06294e', fontWeight: 700, marginTop: '3px' }}>
+                      {totalInvUnits} {isEn ? 'Unit(s)' : 'وحدة'} · {offer.systemType} · {isEn ? offer.phaseType : offer.phaseType === '3-Phase' ? '3 فاز' : '1 فاز'}
                     </div>
                   </div>
 
@@ -2065,9 +2200,16 @@ export const QuotationOfficialReportSheet: React.FC<QuotationOfficialReportSheet
                       </div>
                       <div style={{ fontSize: '9px', color: '#475569', marginTop: '2px' }}>
                         {isEn
-                          ? 'Includes solar modules, inverter, storage batteries, galvanized mounting structure, DC/AC breakers, solar cables, installation & testing.'
-                          : 'يشمل الألواح الشمسية والانفيرتر والبطاريات والهياكل المعدنية المجلفنة والقواطع والكوابل وأعمال التركيب والفحص والتشغيل.'}
+                          ? `Includes solar modules, inverter, ${bm.totalKwh > 0 ? 'storage batteries, ' : ''}galvanized mounting structure, DC/AC protection breakers, solar cables, installation & testing.`
+                          : `يشمل الألواح الشمسية والانفيرتر${bm.totalKwh > 0 ? ' والبطاريات' : ''} والهياكل المعدنية المجلفنة وقواطع الحماية DC/AC والكوابل وأعمال التركيب والفحص والتشغيل.`}
                       </div>
+                      {extrasList.length > 0 && (
+                        <div style={{ fontSize: '8.5px', color: '#0369a1', fontWeight: 700, marginTop: '2px' }}>
+                          {isEn ? 'Additional BOS / Accessories: ' : 'مكونات وإضافات مخصصة: '}
+                          {extrasList.slice(0, 6).map((x) => `${x.quantity}× ${x.name}`).join(' · ')}
+                          {extrasList.length > 6 ? ` (+${extrasList.length - 6})` : ''}
+                        </div>
+                      )}
                       <div style={{ fontSize: '8.8px', color: '#047857', fontWeight: 700, marginTop: '2px' }}>
                         🛡️ {isEn ? 'Warranty:' : 'الكفالة:'}{' '}
                         {offer.warrantySummary ||

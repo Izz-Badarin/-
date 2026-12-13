@@ -319,7 +319,7 @@ export interface ResolvePricingRuleInputs {
   manualOverride?: { method: PricingMethod; percent: number } | null;
   projectRule?: { method?: PricingMethod; percent?: number } | null;
   customerTier?: CustomerPricingTier;
-  customerCustomRule?: { method?: PricingMethod; percent?: number } | null;
+  customerCustomRule?: { method?: PricingMethod; percent?: number; discountPercent?: number } | null;
   productRule?: { method?: PricingMethod; percent?: number } | null;
   category?: PricingCategoryKey;
 }
@@ -327,6 +327,7 @@ export interface ResolvePricingRuleInputs {
 export interface ResolvedPricingRuleResult {
   method: PricingMethod;
   percent: number;
+  discountPercent: number;
   source: PricingRuleSource;
   labelAr: string;
   labelEn: string;
@@ -349,6 +350,12 @@ export function resolveEffectivePricingRule(
   const tierDiscount = inputs.customerTier
     ? Number(cfg.customerTierDiscounts[inputs.customerTier] || 0)
     : 0;
+  const customDiscount =
+    typeof inputs.customerCustomRule?.discountPercent === 'number' &&
+    Number.isFinite(inputs.customerCustomRule.discountPercent) &&
+    inputs.customerCustomRule.discountPercent > 0
+      ? inputs.customerCustomRule.discountPercent
+      : tierDiscount;
 
   if (
     inputs.manualOverride &&
@@ -358,6 +365,7 @@ export function resolveEffectivePricingRule(
     return {
       method: inputs.manualOverride.method,
       percent: inputs.manualOverride.percent,
+      discountPercent: customDiscount,
       source: 'manual_override',
       labelAr: PRICING_RULE_SOURCE_LABELS.manual_override.ar,
       labelEn: PRICING_RULE_SOURCE_LABELS.manual_override.en,
@@ -374,6 +382,7 @@ export function resolveEffectivePricingRule(
     return {
       method: inputs.projectRule.method || cfg.defaultMethod,
       percent: inputs.projectRule.percent,
+      discountPercent: customDiscount,
       source: 'project_rule',
       labelAr: PRICING_RULE_SOURCE_LABELS.project_rule.ar,
       labelEn: PRICING_RULE_SOURCE_LABELS.project_rule.en,
@@ -390,6 +399,7 @@ export function resolveEffectivePricingRule(
     return {
       method: inputs.customerCustomRule.method || cfg.defaultMethod,
       percent: inputs.customerCustomRule.percent,
+      discountPercent: customDiscount,
       source: 'customer_rule',
       labelAr: PRICING_RULE_SOURCE_LABELS.customer_rule.ar,
       labelEn: PRICING_RULE_SOURCE_LABELS.customer_rule.en,
@@ -411,6 +421,7 @@ export function resolveEffectivePricingRule(
     return {
       method: cfg.defaultMethod,
       percent: adjustedPct,
+      discountPercent: tierDiscount,
       source: 'customer_rule',
       labelAr: PRICING_RULE_SOURCE_LABELS.customer_rule.ar,
       labelEn: PRICING_RULE_SOURCE_LABELS.customer_rule.en,
@@ -427,6 +438,7 @@ export function resolveEffectivePricingRule(
     return {
       method: inputs.productRule.method || cfg.defaultMethod,
       percent: inputs.productRule.percent,
+      discountPercent: customDiscount,
       source: 'product_rule',
       labelAr: PRICING_RULE_SOURCE_LABELS.product_rule.ar,
       labelEn: PRICING_RULE_SOURCE_LABELS.product_rule.en,
@@ -439,6 +451,7 @@ export function resolveEffectivePricingRule(
     return {
       method: catRule.method || cfg.defaultMethod,
       percent: catRule.percent,
+      discountPercent: customDiscount,
       source: 'category_rule',
       labelAr: PRICING_RULE_SOURCE_LABELS.category_rule.ar,
       labelEn: PRICING_RULE_SOURCE_LABELS.category_rule.en,
@@ -449,6 +462,7 @@ export function resolveEffectivePricingRule(
   return {
     method: cfg.defaultMethod,
     percent: cfg.defaultMethod === 'markup' ? cfg.defaultMarkupPercent : cfg.defaultMarginPercent,
+    discountPercent: customDiscount,
     source: 'company_default',
     labelAr: PRICING_RULE_SOURCE_LABELS.company_default.ar,
     labelEn: PRICING_RULE_SOURCE_LABELS.company_default.en,
@@ -915,11 +929,27 @@ function getQuotationOfferMetrics(
     const cost = Math.max(0, Number(primary.totalSystemCostIls) || 0);
     const profit = roundPricingMoney(revBeforeTax - cost);
     const minPrice = Number(primary.minSellingPriceIls) || 0;
+    const multiPanelsKw =
+      primary.panels && primary.panels.length > 0
+        ? Number(
+            (
+              primary.panels.reduce(
+                (sum, p) => sum + Math.max(0, Number(p.quantity) || 0) * Math.max(0, Number(p.powerW) || 0),
+                0
+              ) / 1000
+            ).toFixed(2)
+          )
+        : 0;
+    const derivedKw =
+      multiPanelsKw > 0
+        ? multiPanelsKw
+        : Number(primary.capacityKw) ||
+          Number((((Number(primary.panelCount) || 0) * (Number(primary.panelPowerW) || 0)) / 1000).toFixed(2));
     return {
       revenueBeforeTaxIls: revBeforeTax,
       actualCostIls: cost,
       profitIls: profit,
-      capacityKw: Number(primary.capacityKw) || 0,
+      capacityKw: derivedKw,
       category: primary.systemType || 'Hybrid',
       isBelowMinPrice: minPrice > 0 && revBeforeTax < minPrice,
     };

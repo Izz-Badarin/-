@@ -4019,6 +4019,7 @@ function AppContent() {
                         onRestoreBackupSnapshot={handleRestoreBackupSnapshot}
                         energySettings={energySettings}
                         onSaveEnergySettings={handleSaveEnergySettings}
+                        products={products}
                       />
                     )}
                   </Suspense>

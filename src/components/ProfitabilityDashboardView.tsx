@@ -75,9 +75,9 @@ export const ProfitabilityDashboardView: React.FC<ProfitabilityDashboardViewProp
   clients,
   onOpenQuotation,
 }) => {
-  const { settings, formatMoney } = useAppSettings();
+  const { settings, formatMoney, uiLang } = useAppSettings();
   const { profile } = useAuth();
-  const isEn = settings.uiLang === 'en';
+  const isEn = uiLang === 'en';
   const tr = (ar: string, en: string) => (isEn ? en : ar);
 
   const permissions = useMemo(

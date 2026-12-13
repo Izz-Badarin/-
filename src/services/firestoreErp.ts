@@ -57,6 +57,7 @@ export const ERP_COLLECTIONS = {
   dailyGoals: 'erp_daily_goals',
   quotations: 'erp_quotations',
   wizardTemplates: 'erp_wizard_templates',
+  optionTemplates: 'erp_option_templates',
   auditLogs: 'erp_audit_logs',
 } as const;
 
@@ -196,6 +197,7 @@ function serializeErpDocForFirestore(
     if (typeof clean.pricingRuleMethod === 'string' && clean.pricingRuleMethod) meta.prm = clean.pricingRuleMethod;
     if (typeof clean.pricingRulePercent === 'number' && Number.isFinite(clean.pricingRulePercent)) meta.prp = clean.pricingRulePercent;
     if (Array.isArray(clean.variants) && clean.variants.length > 0) meta.var = clean.variants.slice(0, 25);
+    if (clean.technicalSpecs && typeof clean.technicalSpecs === 'object') meta.ts = clean.technicalSpecs;
     if (useLegacySchema) {
       if (typeof clean.supplierId === 'string' && clean.supplierId.trim()) {
         meta.sid = clean.supplierId.trim().slice(0, 120);
@@ -235,6 +237,7 @@ function serializeErpDocForFirestore(
     delete clean.pricingRuleMethod;
     delete clean.pricingRulePercent;
     delete clean.variants;
+    delete clean.technicalSpecs;
   }
 
   if (colName === ERP_COLLECTIONS.clients) {
@@ -313,7 +316,18 @@ function serializeErpDocForFirestore(
       meta.pr = clean.pricing;
     }
     if (Array.isArray(clean.versions) && clean.versions.length > 0) {
-      meta.ver = clean.versions.slice(-20);
+      meta.ver = clean.versions.slice(-15).map((v: Record<string, unknown>) => {
+        if (!v || typeof v !== 'object' || !Array.isArray(v.comparisonOffers)) return v;
+        return {
+          ...v,
+          comparisonOffers: v.comparisonOffers.slice(0, 12).map((co: Record<string, unknown>) => {
+            if (!co || typeof co !== 'object') return co;
+            const trimmed = { ...co };
+            delete trimmed.validationReport;
+            return trimmed;
+          }),
+        };
+      });
     }
     if (Array.isArray(clean.activityLogs) && clean.activityLogs.length > 0) {
       meta.log = clean.activityLogs.slice(0, 50);
@@ -505,7 +519,7 @@ function serializeErpDocForFirestore(
         ? clean.updatedAt.trim().slice(0, 64)
         : new Date().toISOString();
   }
-  if (colName === ERP_COLLECTIONS.wizardTemplates) {
+  if (colName === ERP_COLLECTIONS.wizardTemplates || colName === ERP_COLLECTIONS.optionTemplates) {
     clean.createdAtIso =
       typeof clean.createdAt === 'string' && clean.createdAt.trim()
         ? clean.createdAt.trim().slice(0, 64)
@@ -576,6 +590,7 @@ function deserializeErpDocFromFirestore<T>(
     if (typeof meta.prm === 'string') copy.pricingRuleMethod = meta.prm;
     if (typeof meta.prp === 'number') copy.pricingRulePercent = meta.prp;
     if (Array.isArray(meta.var)) copy.variants = meta.var;
+    if (meta.ts && typeof meta.ts === 'object') copy.technicalSpecs = meta.ts;
     if (typeof meta.sid === 'string' && !copy.supplierId) copy.supplierId = meta.sid;
     if (typeof meta.pp === 'number' && copy.profitPercentage === undefined) copy.profitPercentage = meta.pp;
     if (typeof meta.war === 'string' && !copy.warranty) copy.warranty = meta.war;
@@ -678,7 +693,7 @@ function deserializeErpDocFromFirestore<T>(
     delete copy.updatedAtIso;
   }
 
-  if (colName === ERP_COLLECTIONS.wizardTemplates) {
+  if (colName === ERP_COLLECTIONS.wizardTemplates || colName === ERP_COLLECTIONS.optionTemplates) {
     if (typeof copy.createdAtIso === 'string') {
       copy.createdAt = copy.createdAtIso;
     } else if (raw.createdAt instanceof Timestamp) {

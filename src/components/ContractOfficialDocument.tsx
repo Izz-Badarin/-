@@ -452,14 +452,21 @@ export const ContractOfficialDocument: React.FC<ContractOfficialDocumentProps> =
           <tbody>
             {state.selectedItems.map((item, idx) => {
               const eq = catalog.find((c) => c.id === item.eqId);
-              if (!eq) return null;
+              const whLine = !eq
+                ? (state.selectedWarehouseProducts || []).find(
+                    (w) => w.productId === item.eqId || w.name === item.eqId
+                  )
+                : undefined;
+              const displayName = eq?.name || whLine?.name || item.eqId;
+              const displayCat = eq?.category || 'مكونات ومستلزمات';
+              const displayWarranty = eq?.warranty || state.warrantySummary || 'حسب كفالة المصنع';
               return (
-                <tr key={item.eqId}>
+                <tr key={`${item.eqId}-${idx}`}>
                   <td className="border border-[#94a3b8] p-1.5 text-center font-extrabold">{idx + 1}</td>
-                  <td className="border border-[#94a3b8] p-1.5 text-center font-bold text-[#06294e]">{eq.category}</td>
-                  <td className="border border-[#94a3b8] p-1.5 font-bold">{eq.name}</td>
+                  <td className="border border-[#94a3b8] p-1.5 text-center font-bold text-[#06294e]">{displayCat}</td>
+                  <td className="border border-[#94a3b8] p-1.5 font-bold">{displayName}</td>
                   <td className="border border-[#94a3b8] p-1.5 text-center font-black text-[0.84rem]">{item.qty}</td>
-                  <td className="border border-[#94a3b8] p-1.5 text-center">{eq.warranty}</td>
+                  <td className="border border-[#94a3b8] p-1.5 text-center">{displayWarranty}</td>
                 </tr>
               );
             })}
@@ -1313,13 +1320,18 @@ export const ContractSummaryPdfSheet: React.FC<ContractSummaryPdfSheetProps> = (
             <tbody>
               {state.selectedItems.slice(0, 12).map((item, idx) => {
                 const eq = catalog.find((c) => c.id === item.eqId);
+                const whLine = !eq
+                  ? (state.selectedWarehouseProducts || []).find(
+                      (w) => w.productId === item.eqId || w.name === item.eqId
+                    )
+                  : undefined;
                 return (
                   <tr key={`${item.eqId}-${idx}`} className={idx % 2 === 1 ? 'bg-slate-50' : ''}>
                     <td className="border border-slate-300 px-2.5 py-1.5 text-center font-mono">{idx + 1}</td>
                     <td className="border border-slate-300 px-3 py-1.5 font-bold text-slate-900">
-                      {eq?.name || item.eqId}
+                      {eq?.name || whLine?.name || item.eqId}
                     </td>
-                    <td className="border border-slate-300 px-3 py-1.5 text-slate-700">{eq?.category || '—'}</td>
+                    <td className="border border-slate-300 px-3 py-1.5 text-slate-700">{eq?.category || 'مكونات ومستلزمات'}</td>
                     <td className="border border-slate-300 px-2.5 py-1.5 text-center font-mono font-black">
                       {item.qty}
                     </td>
@@ -1331,6 +1343,11 @@ export const ContractSummaryPdfSheet: React.FC<ContractSummaryPdfSheetProps> = (
               })}
             </tbody>
           </table>
+          {state.selectedItems.length > 12 && (
+            <div className="text-[10px] text-slate-500 mt-1">
+              + ({state.selectedItems.length - 12}) بنود إضافية مدرجة بالكامل في ملحق رقم (1) للعقد.
+            </div>
+          )}
         </div>
 
         {/* Section 4: Comprehensive Financial Summary */}

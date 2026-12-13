@@ -4,6 +4,7 @@ import {
   Client,
   CustomerPricingTier,
   CustomerRoiAssumptions,
+  EnergySettings,
   PricingComplianceEvaluation,
   PricingMethod,
   PricingRuleOverride,
@@ -23,6 +24,7 @@ import {
   QuotationTemplateType,
   SavedContract,
   SavedQuotation,
+  SmartSystemArchitecture,
   SolarSystemPackage,
 } from '../types';
 import {
@@ -120,6 +122,8 @@ import {
   loadQuotationBuilderDraft,
   NormalizedQuotationStatus,
   normalizeOfferBatteries,
+  normalizeOfferInverters,
+  normalizeOfferPanels,
   normalizeQuotationStatus,
   QUOTATION_CURRENCY_META,
   QUOTATION_STATUS_META,
@@ -146,7 +150,9 @@ import {
   resolveEffectivePricingRule,
 } from '../services/pricingEngine';
 import { buildQuotationPricingAuditLog } from '../services/auditService';
-import { loadLocalEnergySettings } from '../services/energySettingsService';
+import { loadLocalEnergySettings, STANDARD_PRESET_CAPACITIES } from '../services/energySettingsService';
+import { generateDynamicSolarPreset } from '../services/presetGenerator';
+import { saveOptionTemplate } from '../services/optionTemplateService';
 import { getProductAvailability } from '../services/inventoryReservation';
 import { QuotationDetailsDrawer } from './quotation/QuotationDetailsDrawer';
 import { VersionComparisonModal } from './quotation/VersionComparisonModal';
@@ -156,6 +162,7 @@ import { ProductCardPicker } from './quotation/ProductCardPicker';
 import { QuotationItemsWorkspace } from './quotation/QuotationItemsWorkspace';
 import { QuotationTemplatesDrawer } from './quotation/QuotationTemplatesDrawer';
 import { ComparisonOfferCard } from './quotation/ComparisonOfferCard';
+import { BulkEditPatchInput, BulkEditToolbar, applyBulkEditToOffers } from './quotation/BulkEditToolbar';
 import { PricingSimulatorModal } from './quotation/PricingSimulatorModal';
 import { InstallationCalcModal } from './quotation/InstallationCalcModal';
 import { CustomerRoiReportModal } from './quotation/CustomerRoiReportModal';
@@ -165,6 +172,7 @@ interface QuotationBuilderViewProps {
   reservedByProductId?: Record<string, number>;
   clients?: Client[];
   solarSystems?: SolarSystemPackage[];
+  energySettings?: EnergySettings;
   savedQuotations: SavedQuotation[];
   savedContracts?: SavedContract[];
   actorName?: string;
@@ -235,6 +243,7 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
   reservedByProductId = {},
   clients = [],
   solarSystems = [],
+  energySettings: energySettingsProp,
   savedQuotations,
   savedContracts = [],
   actorName = 'الإدارة',
@@ -247,7 +256,11 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
   onConvertToContract,
   onAppendAuditLog,
 }) => {
-  const { settings, currencySymbol, formatMoney, convertFromIls, convertToIls } = useAppSettings();
+  const effectiveEnergySettings = useMemo(
+    () => energySettingsProp || loadLocalEnergySettings(),
+    [energySettingsProp]
+  );
+  const { settings, uiLang, isEn: uiIsEn, currencySymbol, formatMoney, convertFromIls, convertToIls } = useAppSettings();
   const { profile } = useAuth();
   const rolePricingPerms = useMemo(
     () => getRolePricingPermissions(profile?.role, settings),
@@ -316,7 +329,13 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
   const [showItemPrices, setShowItemPrices] = useState<boolean>(false);
   const [isComparisonOffer, setIsComparisonOffer] = useState<boolean>(false);
   const [comparisonOffers, setComparisonOffers] = useState<QuotationComparisonOffer[]>([]);
+  const [comparisonHistory, setComparisonHistory] = useState<QuotationComparisonOffer[][]>([]);
+  const [selectedComparisonIds, setSelectedComparisonIds] = useState<string[]>([]);
+  const [baselineOfferId, setBaselineOfferId] = useState<string>('');
+  const [comparisonLayout, setComparisonLayout] = useState<'grid' | 'stacked'>('grid');
+  const [optionTemplatesOpen, setOptionTemplatesOpen] = useState<boolean>(false);
   const [comparisonCatalogPickId, setComparisonCatalogPickId] = useState<string>('');
+  const [presetTopology, setPresetTopology] = useState<SmartSystemArchitecture>('Hybrid');
   const [items, setItems] = useState<QuotationItem[]>([]);
   const [groups, setGroups] = useState<QuotationProductGroup[]>([]);
   const [internalNotes, setInternalNotes] = useState<string>('');
@@ -654,7 +673,12 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
     if (isComparisonOffer && comparisonOffers.length > 0 && items.length === 0) {
       const rawPrimary = getPrimaryComparisonOffer(comparisonOffers);
       const primaryOffer = rawPrimary
-        ? recalculateSolarOption(rawPrimary, products, { kwhTariffIls })
+        ? recalculateSolarOption(rawPrimary, products, {
+            kwhTariffIls,
+            taxMode,
+            vatRatePercent: vatRate,
+            minAllowedMarginPercent: companyPricingCfg.minAllowedMarginPercent,
+          })
         : undefined;
       return {
         materials: primaryOffer?.materialsCostIls ?? 0,
@@ -847,10 +871,39 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
     profile?.role,
   ]);
 
+  const resolvedBaselineId = useMemo(() => {
+    if (baselineOfferId && comparisonOffers.some((o) => o.id === baselineOfferId)) {
+      return baselineOfferId;
+    }
+    return comparisonOffers.find((o) => o.isRecommended)?.id || comparisonOffers[0]?.id || '';
+  }, [baselineOfferId, comparisonOffers]);
+
   const comparisonOffersWithDeltas = useMemo(
-    () => computeComparisonOffersBaselineDeltas(comparisonOffers),
-    [comparisonOffers]
+    () => computeComparisonOffersBaselineDeltas(comparisonOffers, resolvedBaselineId || undefined),
+    [comparisonOffers, resolvedBaselineId]
   );
+
+  const commitComparisonOffers = (
+    updater:
+      | QuotationComparisonOffer[]
+      | ((prev: QuotationComparisonOffer[]) => QuotationComparisonOffer[])
+  ) => {
+    setComparisonOffers((prev) => {
+      const next = typeof updater === 'function' ? updater(prev) : updater;
+      setComparisonHistory((hist) => [...hist.slice(-14), prev]);
+      return next;
+    });
+  };
+
+  const handleUndoComparisonOffers = () => {
+    setComparisonHistory((hist) => {
+      if (hist.length === 0) return hist;
+      const previous = hist[hist.length - 1];
+      setComparisonOffers(previous);
+      showToast('تم التراجع عن آخر تعديل على خيارات المقارنة.');
+      return hist.slice(0, -1);
+    });
+  };
 
   const parsedBmsOverride =
     bmsCountOverride.trim() !== '' && Number.isFinite(Number(bmsCountOverride))
@@ -1043,7 +1096,7 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
       approvalRequestedBy,
       approvalRequestedAt,
       approvalReason,
-      rejectedReason: rejectedReasonState,
+      rejectionReason: rejectedReasonState,
       roiAssumptions,
       versions: existing?.versions,
       activityLogs: existing?.activityLogs,
@@ -1362,9 +1415,9 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
     if (decision === 'approve') {
       base.approvedBy = actorName;
       base.approvedAt = nowIso;
-      base.rejectedReason = undefined;
+      base.rejectionReason = undefined;
     } else {
-      base.rejectedReason = reasonText;
+      base.rejectionReason = reasonText;
     }
     base.activityLogs = appendQuotationLog(base.activityLogs, {
       action: decision === 'approve' ? 'اعتماد استثناء التسعير' : 'رفض استثناء التسعير',
@@ -1517,7 +1570,7 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
     setApprovalReason(q.approvalReason);
     setApprovedByState(q.approvedBy);
     setApprovedAtState(q.approvedAt);
-    setRejectedReasonState(q.rejectedReason);
+    setRejectedReasonState(q.rejectionReason);
     setRoiAssumptions(q.roiAssumptions);
     setExtraCharges(q.extraCharges || { installation: 0, transport: 0, labor: 0, other: 0 });
     setPaymentTerms(q.paymentTerms || '50% دفعة مقدمة عند التوقيع و50% عند التوريد والتشغيل.');
@@ -1548,6 +1601,9 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
         ? q.comparisonOffers.map((o) =>
             recalculateSolarOption(o, products, {
               kwhTariffIls: q.kwhTariffIls || DEFAULT_KWH_TARIFF_ILS,
+              taxMode: q.taxMode,
+              vatRatePercent: vatRate,
+              minAllowedMarginPercent: companyPricingCfg.minAllowedMarginPercent,
             })
           )
         : []
@@ -1697,7 +1753,7 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
     }
     const normStatus = normalizeQuotationStatus(q.status);
     const targetVer = versionNo || q.currentVersion || 1;
-    const draft = buildContractDraftFromQuotation(q, vatRate, targetVer);
+    const draft = buildContractDraftFromQuotation(q, vatRate, targetVer, products);
     const conversionResult = onConvertToContract(draft);
 
     const updated: SavedQuotation = {
@@ -2031,29 +2087,63 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
       editedField: 'finalPrice',
       targetFinalPriceIls: Math.max(0, Math.round(activeBuilderFinancials.finalTotal)),
       kwhTariffIls: tariff,
+      taxMode,
+      vatRatePercent: vatRate,
+      minAllowedMarginPercent: companyPricingCfg.minAllowedMarginPercent,
     });
 
     setIsComparisonOffer(true);
-    setComparisonOffers((prev) => [...prev, calculated]);
+    commitComparisonOffers((prev) => [...prev, calculated]);
     showToast(`تمت إضافة النظام الحالي كـ «الخيار ${nextIdx}» في المقارنة.`);
   };
 
-  const handleAddPresetAsComparisonOffer = (preset: ReadyCapacityPreset) => {
+  const handleAddDynamicPresetAsComparisonOffer = (
+    capacityKw: number,
+    topologyOverride?: SmartSystemArchitecture
+  ) => {
     const nextIdx = comparisonOffers.length + 1;
-    const offer = createOfferFromPreset(preset, nextIdx, products, kwhTariffIls);
-    offer.isRecommended = comparisonOffers.length === 0;
+    const offer = generateDynamicSolarPreset({
+      capacityKw,
+      topology: topologyOverride || presetTopology,
+      products,
+      energySettings: effectiveEnergySettings,
+      pricingConfig: companyPricingCfg,
+      kwhTariffIls,
+      taxMode,
+      vatRatePercent: vatRate,
+      reservedByProductId,
+      indexNum: nextIdx,
+      isRecommended: comparisonOffers.length === 0,
+      lang: documentLang,
+    });
     setIsComparisonOffer(true);
-    setComparisonOffers((prev) => [...prev, offer]);
+    commitComparisonOffers((prev) => [...prev, offer]);
+    if (offer.presetAdjustmentNotice) {
+      showToast(offer.presetAdjustmentNotice);
+    }
   };
 
   const handleAddBlankComparisonOffer = () => {
     const nextIdx = comparisonOffers.length + 1;
-    const preset10 = READY_CAPACITY_PRESETS.find((p) => p.kw === 10) || READY_CAPACITY_PRESETS[0];
-    const offer = createOfferFromPreset(preset10, nextIdx, products, kwhTariffIls);
-    offer.title = `منظومة مخصصة ${offer.capacityKw}kWp`;
-    offer.isRecommended = comparisonOffers.length === 0;
+    const offer = generateDynamicSolarPreset({
+      capacityKw: 10,
+      topology: presetTopology,
+      products,
+      energySettings: effectiveEnergySettings,
+      pricingConfig: companyPricingCfg,
+      kwhTariffIls,
+      taxMode,
+      vatRatePercent: vatRate,
+      reservedByProductId,
+      indexNum: nextIdx,
+      isRecommended: comparisonOffers.length === 0,
+      lang: documentLang,
+    });
+    offer.commercialName = `خيار مخصص ${offer.capacityKw}kWp`;
+    offer.isCommercialNameCustom = true;
+    offer.title = offer.commercialName;
     setIsComparisonOffer(true);
-    setComparisonOffers((prev) => [...prev, offer]);
+    commitComparisonOffers((prev) => [...prev, offer]);
   };
 
   const handleAddSolarCatalogAsComparisonOffer = () => {
@@ -2115,26 +2205,29 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
       editedField: 'finalPrice',
       targetFinalPriceIls: Math.max(0, Number(sys.price) || 0),
       kwhTariffIls: tariff,
+      taxMode,
+      vatRatePercent: vatRate,
+      minAllowedMarginPercent: companyPricingCfg.minAllowedMarginPercent,
     });
 
     setIsComparisonOffer(true);
-    setComparisonOffers((prev) => [...prev, calculated]);
+    commitComparisonOffers((prev) => [...prev, calculated]);
     setComparisonCatalogPickId('');
     showToast(`تمت إضافة باقة «${sys.name}» إلى جدول المقارنة.`);
   };
 
   const handleReplaceComparisonOffer = (idx: number, updatedOffer: QuotationComparisonOffer) => {
-    setComparisonOffers((prev) => prev.map((o, i) => (i === idx ? updatedOffer : o)));
+    commitComparisonOffers((prev) => prev.map((o, i) => (i === idx ? updatedOffer : o)));
   };
 
   const handleMarkRecommendedComparisonOffer = (idx: number) => {
-    setComparisonOffers((prev) => prev.map((o, i) => ({ ...o, isRecommended: i === idx })));
+    commitComparisonOffers((prev) => prev.map((o, i) => ({ ...o, isRecommended: i === idx })));
   };
 
   const handleMoveComparisonOffer = (idx: number, dir: -1 | 1) => {
     const target = idx + dir;
     if (target < 0 || target >= comparisonOffers.length) return;
-    setComparisonOffers((prev) => {
+    commitComparisonOffers((prev) => {
       const next = [...prev];
       const temp = next[idx];
       next[idx] = next[target];
@@ -2146,7 +2239,7 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
   const handleCloneComparisonOffer = (idx: number) => {
     const source = comparisonOffers[idx];
     if (!source) return;
-    setComparisonOffers((prev) => {
+    commitComparisonOffers((prev) => {
       const cloned = cloneSolarOffer(source, {
         id: `cmp-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
         label: `الخيار ${prev.length + 1}`,
@@ -2157,6 +2250,33 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
       next.splice(idx + 1, 0, cloned);
       return next;
     });
+  };
+
+  const handleApplyBulkComparisonPatch = (patch: BulkEditPatchInput) => {
+    const res = applyBulkEditToOffers(comparisonOffers, selectedComparisonIds, products, patch, {
+      kwhTariffIls,
+      taxMode,
+      vatRatePercent: vatRate,
+      minAllowedMarginPercent: companyPricingCfg.minAllowedMarginPercent,
+      energySettings: effectiveEnergySettings,
+      reservedByProductId,
+      lang: documentLang,
+    });
+    commitComparisonOffers(res.offers);
+    if (res.skippedLocksNotice.length > 0) {
+      showWarning(`تم التحديث مع تجاهل الأقفال: ${res.skippedLocksNotice.join(' · ')}`);
+    } else {
+      showToast(`تم تطبيق التعديل الجماعي على ${res.updatedCount} خيارات.`);
+    }
+  };
+
+  const handleSaveComparisonOfferAsTemplate = async (offer: QuotationComparisonOffer) => {
+    const saved = await saveOptionTemplate({
+      name: offer.commercialName || offer.title,
+      offer,
+      createdBy: actorName,
+    });
+    showToast(`تم حفظ «${saved.name}» في مكتبة قوالب الخيارات.`);
   };
 
   const handleConfirmDeleteQuotation = () => {
@@ -4398,8 +4518,8 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
               className={`space-y-4 ${
                 isComparisonOffer
                   ? livePreviewOpen
-                    ? 'xl:col-span-7'
-                    : 'xl:col-span-8'
+                    ? 'xl:col-span-8'
+                    : 'xl:col-span-12'
                   : livePreviewOpen
                     ? 'xl:col-span-4'
                     : 'xl:col-span-5'
@@ -4583,18 +4703,62 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
                 </div>
               ) : (
                 /* MULTI-SYSTEM COMPARISON BUILDER */
-                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4 text-xs">
+                <div dir={uiIsEn ? 'ltr' : 'rtl'} className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4 text-xs">
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
                     <div>
                       <h3 className="text-sm font-black text-amber-300 flex items-center gap-1.5">
                         <GitCompare className="w-4 h-4" />
-                        <span>جدول مقارنة الأنظمة للعميل ({comparisonOffers.length} خيارات)</span>
+                        <span>
+                          {uiIsEn
+                            ? `Multi-System Solar Configurator (${comparisonOffers.length} options)`
+                            : `جدول مقارنة الأنظمة للعميل (${comparisonOffers.length} خيارات)`}
+                        </span>
                       </h3>
                       <p className="text-[11px] text-slate-400 mt-0.5">
-                        كل خيار مستقل بمكوناته وأسعاره وبطارياته (العدد × سعة البطارية)، ويظهر في التقرير التنفيذي بجدول مقارنة + صفحة مفصلة لكل خيار.
+                        {uiIsEn
+                          ? 'Every option is independently configurable (inverters, arrays, batteries Qty × Cap, BOS, and pricing) directly on one screen.'
+                          : 'كل خيار مستقل بمكوناته وأسعاره وبطارياته (العدد × سعة البطارية)، ويظهر في التقرير التنفيذي بجدول مقارنة + صفحة مفصلة لكل خيار.'}
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
+                      {comparisonOffers.length > 1 && (
+                        <div className="inline-flex flex-wrap bg-slate-950 border border-slate-700 rounded-xl p-0.5 gap-0.5 text-[10px]">
+                          <button
+                            type="button"
+                            onClick={() => setComparisonLayout('grid')}
+                            className={`min-h-[32px] px-2.5 py-1 rounded-lg font-bold transition ${
+                              comparisonLayout === 'grid'
+                                ? 'bg-[#2457C5] text-white'
+                                : 'text-slate-300 hover:text-white'
+                            }`}
+                          >
+                            {uiIsEn ? 'Side-by-Side' : 'عرض متجاور'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setComparisonLayout('stacked')}
+                            className={`min-h-[32px] px-2.5 py-1 rounded-lg font-bold transition ${
+                              comparisonLayout === 'stacked'
+                                ? 'bg-[#2457C5] text-white'
+                                : 'text-slate-300 hover:text-white'
+                            }`}
+                          >
+                            {uiIsEn ? 'Stacked' : 'عرض عمودي'}
+                          </button>
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setOptionTemplatesOpen((v) => !v)}
+                        className={`min-h-[36px] px-3 py-1.5 rounded-xl border font-bold flex items-center gap-1 whitespace-nowrap ${
+                          optionTemplatesOpen
+                            ? 'bg-[#2457C5] border-[#2457C5] text-white'
+                            : 'bg-slate-950 border-slate-700 text-sky-300 hover:border-[#2457C5]'
+                        }`}
+                      >
+                        <BookmarkPlus className="w-3.5 h-3.5" />
+                        <span>{uiIsEn ? 'Option Templates' : 'قوالب الخيارات'}</span>
+                      </button>
                       {items.length > 0 && (
                         <button
                           type="button"
@@ -4602,7 +4766,7 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
                           className="min-h-[36px] px-3 py-1.5 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/40 text-sky-200 font-bold flex items-center gap-1 whitespace-nowrap"
                         >
                           <Plus className="w-3.5 h-3.5" />
-                          <span>استيراد النظام الحالي</span>
+                          <span>{uiIsEn ? 'Import Current System' : 'استيراد النظام الحالي'}</span>
                         </button>
                       )}
                       <button
@@ -4611,24 +4775,90 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
                         className="min-h-[36px] px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black flex items-center gap-1 whitespace-nowrap"
                       >
                         <Plus className="w-3.5 h-3.5" />
-                        <span>خيار مخصص</span>
+                        <span>{uiIsEn ? 'Custom Option' : 'خيار مخصص'}</span>
                       </button>
                     </div>
                   </div>
 
-                  <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-2">
-                    <div className="text-[11px] font-bold text-slate-300">
-                      إضافة فورية للمقارنة من الباقات الجاهزة:
+                  {optionTemplatesOpen && (
+                    <div className="bg-slate-950 border border-[#2457C5]/40 rounded-xl p-3">
+                      <QuotationTemplatesDrawer
+                        products={products}
+                        currentProjectName={projectName}
+                        currentSystemDescription={systemDescription}
+                        currentItems={items}
+                        currentGroups={groups}
+                        currentExtraCharges={extraCharges}
+                        currentTaxMode={taxMode}
+                        currentDiscount={discountIls}
+                        currentPaymentTerms={paymentTerms}
+                        currentDeliveryTerms={deliveryTerms}
+                        currentWarrantyTerms={warrantyTerms}
+                        currentNotes={notes}
+                        vatRate={vatRate}
+                        formatMoney={formatMoney}
+                        onApplyTemplate={handleApplyTemplateBundle}
+                        onNotify={showToast}
+                        initialTab="options"
+                        comparisonOffers={comparisonOffers}
+                        energySettings={effectiveEnergySettings}
+                        pricingConfig={companyPricingCfg}
+                        reservedByProductId={reservedByProductId}
+                        kwhTariffIls={kwhTariffIls}
+                        actorName={actorName}
+                        onInsertComparisonOption={(opt, warningText) => {
+                          setIsComparisonOffer(true);
+                          commitComparisonOffers((prev) => [...prev, opt]);
+                          if (warningText) showWarning(warningText);
+                          else showToast(`تم إدراج الخيار «${opt.commercialName || opt.title}» من القوالب.`);
+                        }}
+                      />
+                    </div>
+                  )}
+
+                  <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-[11px] font-bold text-slate-300">
+                        {uiIsEn
+                          ? 'Generate Smart Preset from Live Inventory (6–30 kW):'
+                          : 'توليد باقة ذكية من المخزون الفعلي (6–30 kW):'}
+                      </div>
+                      <div className="inline-flex flex-wrap bg-slate-900 border border-slate-700 rounded-lg p-0.5 gap-0.5 text-[10px]">
+                        {(['Hybrid', 'On-Grid', 'Off-Grid'] as const).map((topo) => (
+                          <button
+                            key={`preset-topo-${topo}`}
+                            type="button"
+                            onClick={() => setPresetTopology(topo)}
+                            className={`min-h-[30px] px-2.5 py-1 rounded font-bold transition ${
+                              presetTopology === topo
+                                ? 'bg-[#2457C5] text-white'
+                                : 'text-slate-300 hover:text-white'
+                            }`}
+                          >
+                            {topo === 'Hybrid'
+                              ? uiIsEn
+                                ? 'Hybrid (With Batteries)'
+                                : 'Hybrid (مع بطاريات)'
+                              : topo === 'On-Grid'
+                                ? uiIsEn
+                                  ? 'On-Grid (Battery-Free)'
+                                  : 'On-Grid (بدون بطاريات)'
+                                : uiIsEn
+                                  ? 'Off-Grid (Standalone)'
+                                  : 'Off-Grid (معزول)'}
+                          </button>
+                        ))}
+                      </div>
                     </div>
                     <div className="flex flex-wrap gap-1.5">
-                      {READY_CAPACITY_PRESETS.map((preset) => (
+                      {STANDARD_PRESET_CAPACITIES.map((kw) => (
                         <button
-                          key={`cmp-preset-${preset.kw}`}
+                          key={`cmp-preset-${kw}`}
                           type="button"
-                          onClick={() => handleAddPresetAsComparisonOffer(preset)}
-                          className="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 hover:border-amber-500/50 text-slate-200 font-mono text-[11px] font-bold transition whitespace-nowrap"
+                          onClick={() => handleAddDynamicPresetAsComparisonOffer(kw)}
+                          className="min-h-[36px] px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 hover:border-[#2457C5] text-slate-100 font-mono text-[11px] font-bold transition whitespace-nowrap"
                         >
-                          + {preset.kw}kW · {preset.batteries}×{preset.batteryCapacityKwh}kWh ({formatMoney(preset.total)})
+                          + {kw} kW ({presetTopology})
                         </button>
                       ))}
                     </div>
@@ -4638,9 +4868,13 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
                         <select
                           value={comparisonCatalogPickId}
                           onChange={(e) => setComparisonCatalogPickId(e.target.value)}
-                          className="flex-1 min-h-[36px] bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1 text-white text-[11px]"
+                          className="flex-1 min-w-[200px] min-h-[36px] bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1 text-white text-[11px]"
                         >
-                          <option value="">-- أو أضف باقة من كتالوج الأنظمة --</option>
+                          <option value="">
+                            {uiIsEn
+                              ? '-- Or add a package from Solar Catalog --'
+                              : '-- أو أضف باقة من كتالوج الأنظمة --'}
+                          </option>
                           {solarSystems.map((s) => (
                             <option key={s.id} value={s.id}>
                               {s.name} ({s.capacityKW} kW — {formatMoney(s.price)})
@@ -4653,95 +4887,155 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
                           onClick={handleAddSolarCatalogAsComparisonOffer}
                           className="min-h-[36px] px-3 py-1 rounded-lg bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 font-bold disabled:opacity-40 whitespace-nowrap"
                         >
-                          + إضافة للجدول
+                          {uiIsEn ? '+ Add to Comparison' : '+ إضافة للجدول'}
                         </button>
                       </div>
                     )}
                   </div>
 
+                  {comparisonOffers.length > 0 && (
+                    <BulkEditToolbar
+                      offers={comparisonOffers}
+                      selectedOfferIds={selectedComparisonIds}
+                      products={products}
+                      canChangePricingMethod={rolePricingPerms.canChangePricingMethod}
+                      canViewFinancials={canViewFinancials}
+                      canUndo={comparisonHistory.length > 0}
+                      lang={uiLang}
+                      onSelectAllToggle={() =>
+                        setSelectedComparisonIds((prev) =>
+                          prev.length === comparisonOffers.length
+                            ? []
+                            : comparisonOffers.map((o) => o.id)
+                        )
+                      }
+                      onApplyBulkPatch={handleApplyBulkComparisonPatch}
+                      onUndo={handleUndoComparisonOffers}
+                    />
+                  )}
+
                   {comparisonOffers.length === 0 ? (
                     <div className="py-10 px-4 text-center rounded-xl border border-dashed border-slate-700 text-slate-400">
-                      لا توجد خيارات مقارنة بعد. اضغط على أي باقة بالأعلى أو «خيار مخصص».
+                      {uiIsEn
+                        ? 'No comparison options yet. Click any capacity preset above or "Custom Option".'
+                        : 'لا توجد خيارات مقارنة بعد. اضغط على أي باقة بالأعلى أو «خيار مخصص».'}
                     </div>
                   ) : (
-                    <div className="space-y-3">
-                      {comparisonOffers.map((offer, idx) => (
-                        <div key={offer.id} className="space-y-1">
-                          {comparisonOffers.length > 1 && (
-                            <div className="flex items-center justify-end gap-1 px-1">
-                              <button
-                                type="button"
-                                disabled={idx === 0}
-                                onClick={() => handleMoveComparisonOffer(idx, -1)}
-                                className="px-2 py-0.5 rounded bg-slate-950 border border-slate-800 text-slate-300 disabled:opacity-35 text-[10px] flex items-center gap-1"
-                              >
-                                <ArrowUp className="w-3 h-3" />
-                                <span>للأعلى</span>
-                              </button>
-                              <button
-                                type="button"
-                                disabled={idx === comparisonOffers.length - 1}
-                                onClick={() => handleMoveComparisonOffer(idx, 1)}
-                                className="px-2 py-0.5 rounded bg-slate-950 border border-slate-800 text-slate-300 disabled:opacity-35 text-[10px] flex items-center gap-1"
-                              >
-                                <ArrowDown className="w-3 h-3" />
-                                <span>للأسفل</span>
-                              </button>
-                            </div>
-                          )}
-                          <ComparisonOfferCard
-                            offer={offer}
-                            index={idx}
-                            products={products}
-                            kwhTariffIls={kwhTariffIls}
-                            canViewFinancials={canViewFinancials}
-                            formatMoney={formatMoney}
-                            onUpdate={(updated) => handleReplaceComparisonOffer(idx, updated)}
-                            onClone={() => handleCloneComparisonOffer(idx)}
-                            onMarkRecommended={() => handleMarkRecommendedComparisonOffer(idx)}
-                            onRemove={() =>
-                              setComparisonOffers((prev) => {
-                                const next = prev.filter((_, i) => i !== idx);
-                                if (next.length > 0 && !next.some((o) => o.isRecommended)) {
-                                  next[0] = { ...next[0], isRecommended: true };
-                                }
-                                return next;
-                              })
-                            }
-                          />
-                        </div>
-                      ))}
+                    <div className="space-y-4">
+                      <div
+                        className={`grid gap-3 items-start ${
+                          comparisonLayout === 'grid' && comparisonOffers.length > 1 && !livePreviewOpen
+                            ? 'grid-cols-1 xl:grid-cols-2'
+                            : 'grid-cols-1'
+                        }`}
+                      >
+                        {comparisonOffersWithDeltas.map((offer, idx) => (
+                          <div key={offer.id} className="space-y-1">
+                            {comparisonOffers.length > 1 && (
+                              <div className="flex items-center justify-end gap-1 px-1">
+                                <button
+                                  type="button"
+                                  disabled={idx === 0}
+                                  onClick={() => handleMoveComparisonOffer(idx, -1)}
+                                  className="min-h-[28px] px-2 py-0.5 rounded bg-slate-950 border border-slate-800 text-slate-300 disabled:opacity-35 text-[10px] flex items-center gap-1"
+                                >
+                                  <ArrowUp className="w-3 h-3" />
+                                  <span>{uiIsEn ? 'Move Up' : 'للأعلى'}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={idx === comparisonOffers.length - 1}
+                                  onClick={() => handleMoveComparisonOffer(idx, 1)}
+                                  className="min-h-[28px] px-2 py-0.5 rounded bg-slate-950 border border-slate-800 text-slate-300 disabled:opacity-35 text-[10px] flex items-center gap-1"
+                                >
+                                  <ArrowDown className="w-3 h-3" />
+                                  <span>{uiIsEn ? 'Move Down' : 'للأسفل'}</span>
+                                </button>
+                              </div>
+                            )}
+                            <ComparisonOfferCard
+                              offer={offer}
+                              index={idx}
+                              products={products}
+                              reservedByProductId={reservedByProductId}
+                              energySettings={effectiveEnergySettings}
+                              pricingConfig={companyPricingCfg}
+                              kwhTariffIls={kwhTariffIls}
+                              taxMode={taxMode}
+                              vatRatePercent={vatRate}
+                              minAllowedMarginPercent={companyPricingCfg.minAllowedMarginPercent}
+                              canChangePricingMethod={rolePricingPerms.canChangePricingMethod}
+                              canViewFinancials={canViewFinancials}
+                              formatMoney={formatMoney}
+                              defaultExpanded={true}
+                              lang={documentLang}
+                              selectedForBulk={selectedComparisonIds.includes(offer.id)}
+                              onToggleBulkSelect={() =>
+                                setSelectedComparisonIds((prev) =>
+                                  prev.includes(offer.id)
+                                    ? prev.filter((id) => id !== offer.id)
+                                    : [...prev, offer.id]
+                                )
+                              }
+                              isBaseline={offer.id === resolvedBaselineId}
+                              onSetBaseline={() => setBaselineOfferId(offer.id)}
+                              onSaveAsTemplate={() => handleSaveComparisonOfferAsTemplate(offer)}
+                              baselineDeltas={{
+                                priceDeltaVsBaselineIls: offer.priceDeltaVsBaselineIls,
+                                profitDeltaVsBaselineIls: offer.profitDeltaVsBaselineIls,
+                                kwhDeltaVsBaseline: offer.kwhDeltaVsBaseline,
+                                kwpDeltaVsBaseline: offer.kwpDeltaVsBaseline,
+                              }}
+                              onUpdate={(updated) => handleReplaceComparisonOffer(idx, updated)}
+                              onClone={() => handleCloneComparisonOffer(idx)}
+                              onMarkRecommended={() => handleMarkRecommendedComparisonOffer(idx)}
+                              onRemove={() => {
+                                setSelectedComparisonIds((prev) => prev.filter((id) => id !== offer.id));
+                                commitComparisonOffers((prev) => {
+                                  const next = prev.filter((_, i) => i !== idx);
+                                  if (next.length > 0 && !next.some((o) => o.isRecommended)) {
+                                    next[0] = { ...next[0], isRecommended: true };
+                                  }
+                                  return next;
+                                });
+                              }}
+                            />
+                          </div>
+                        ))}
+                      </div>
 
                       {/* Live Side-by-Side Comparison Preview Table (Dual Customer vs Management View) */}
                       {comparisonOffers.length > 1 && (
                         <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-2.5">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="font-bold text-slate-200 text-[11px]">
-                              جدول المقارنة الفوري بين الخيارات ({comparisonViewMode === 'management' && canViewFinancials ? 'عرض الإدارة التحليلي' : 'عرض العميل'}):
+                              {uiIsEn
+                                ? `Live Comparison Matrix (${comparisonViewMode === 'management' && canViewFinancials ? 'Management Analysis' : 'Customer View'}):`
+                                : `جدول المقارنة الفوري بين الخيارات (${comparisonViewMode === 'management' && canViewFinancials ? 'عرض الإدارة التحليلي' : 'عرض العميل'}):`}
                             </div>
-                            <div className="inline-flex bg-slate-900 border border-slate-700 rounded-lg p-0.5 gap-0.5 text-[10px]">
+                            <div className="inline-flex flex-wrap bg-slate-900 border border-slate-700 rounded-lg p-0.5 gap-0.5 text-[10px]">
                               <button
                                 type="button"
                                 onClick={() => setComparisonViewMode('customer')}
-                                className={`px-2.5 py-1 rounded font-bold transition ${
+                                className={`min-h-[30px] px-2.5 py-1 rounded font-bold transition ${
                                   comparisonViewMode === 'customer' || !canViewFinancials
                                     ? 'bg-[#2457C5] text-white'
                                     : 'text-slate-300 hover:text-white'
                                 }`}
                               >
-                                عرض العميل
+                                {uiIsEn ? 'Customer View' : 'عرض العميل'}
                               </button>
                               {canViewFinancials && (
                                 <button
                                   type="button"
                                   onClick={() => setComparisonViewMode('management')}
-                                  className={`px-2.5 py-1 rounded font-bold transition ${
+                                  className={`min-h-[30px] px-2.5 py-1 rounded font-bold transition ${
                                     comparisonViewMode === 'management'
                                       ? 'bg-[#2457C5] text-white'
                                       : 'text-slate-300 hover:text-white'
                                   }`}
                                 >
-                                  عرض الإدارة (التكاليف والأرباح)
+                                  {uiIsEn ? 'Management (Cost & Profit)' : 'عرض الإدارة (التكاليف والأرباح)'}
                                 </button>
                               )}
                             </div>
@@ -4750,49 +5044,109 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
                             <table className="w-full text-[11px] border-collapse min-w-[620px]">
                               <thead>
                                 <tr className="bg-slate-900 text-slate-300 border-b border-slate-800">
-                                  <th className="p-2 text-right font-bold">المعيار الفني / المالي</th>
-                                  {comparisonOffersWithDeltas.map((o) => (
-                                    <th
-                                      key={`bld-th-${o.id}`}
-                                      className={`p-2 text-center font-black ${
-                                        o.isRecommended ? 'text-amber-300 bg-amber-500/10' : 'text-white'
-                                      }`}
-                                    >
-                                      {o.label} — {o.title} {o.isRecommended ? '★' : ''}
-                                    </th>
-                                  ))}
+                                  <th className={`p-2 font-bold ${uiIsEn ? 'text-left' : 'text-right'}`}>
+                                    {uiIsEn ? 'Technical / Financial Spec' : 'المعيار الفني / المالي'}
+                                  </th>
+                                  {comparisonOffersWithDeltas.map((o) => {
+                                    const disp = o.commercialName || o.title;
+                                    const techDisp = uiIsEn ? (o.technicalNameEn || o.technicalName) : o.technicalName;
+                                    return (
+                                      <th
+                                        key={`bld-th-${o.id}`}
+                                        className={`p-2 text-center font-black ${
+                                          o.isRecommended ? 'text-amber-300 bg-amber-500/10' : 'text-white'
+                                        }`}
+                                      >
+                                        <div>
+                                          {o.label} — {disp} {o.isRecommended ? '★' : ''}
+                                        </div>
+                                        {techDisp && techDisp !== disp && (
+                                          <div className="text-[9px] font-medium text-sky-300/90 mt-0.5">
+                                            {techDisp}
+                                          </div>
+                                        )}
+                                      </th>
+                                    );
+                                  })}
                                 </tr>
                               </thead>
                               <tbody className="divide-y divide-slate-800/80">
                                 <tr>
-                                  <td className="p-2 font-bold text-slate-400">الانفيرتر</td>
-                                  {comparisonOffersWithDeltas.map((o) => (
-                                    <td key={`bld-inv-${o.id}`} className="p-2 text-center text-slate-200">
-                                      {o.inverterLabel} ({o.phaseType === '3-Phase' ? '3 فاز' : '1 فاز'})
-                                    </td>
-                                  ))}
-                                </tr>
-                                <tr>
-                                  <td className="p-2 font-bold text-slate-400">الألواح والقدرة</td>
-                                  {comparisonOffersWithDeltas.map((o) => (
-                                    <td key={`bld-pan-${o.id}`} className="p-2 text-center font-mono text-slate-200">
-                                      {o.panelCount} × {o.panelPowerW}W ({o.capacityKw} kWp)
-                                    </td>
-                                  ))}
-                                </tr>
-                                <tr>
-                                  <td className="p-2 font-bold text-cyan-300">الشركة والموديل (البطاريات)</td>
+                                  <td className="p-2 font-bold text-slate-400">
+                                    {uiIsEn ? 'Inverter & AC Power' : 'الانفيرتر وقدرة AC'}
+                                  </td>
                                   {comparisonOffersWithDeltas.map((o) => {
-                                    const bm = normalizeOfferBatteries(o);
+                                    const invList = normalizeOfferInverters(o);
+                                    const invAcKw =
+                                      Number(
+                                        invList.reduce((s, inv) => s + Math.max(0, inv.quantity) * Math.max(0, inv.powerKw), 0).toFixed(2)
+                                      ) ||
+                                      o.inverterPowerKw ||
+                                      0;
                                     return (
-                                      <td key={`bld-bm-${o.id}`} className="p-2 text-center text-slate-200">
-                                        {bm.totalKwh > 0 ? bm.summaryTextAr : 'بدون بطاريات'}
+                                      <td key={`bld-inv-${o.id}`} className="p-2 text-center text-slate-200">
+                                        <div className="font-mono font-bold text-sky-300">{invAcKw} kW AC</div>
+                                        <div className="text-[10px] text-slate-300">
+                                          {invList.length > 0
+                                            ? invList.map((inv) => `${inv.quantity > 1 ? `${inv.quantity}× ` : ''}${inv.brand} ${inv.model}`).join(' + ')
+                                            : o.inverterLabel}{' '}
+                                          ({uiIsEn ? o.phaseType : o.phaseType === '3-Phase' ? '3 فاز' : '1 فاز'})
+                                        </div>
                                       </td>
                                     );
                                   })}
                                 </tr>
                                 <tr>
-                                  <td className="p-2 font-bold text-cyan-300">عدد البطاريات</td>
+                                  <td className="p-2 font-bold text-slate-400">
+                                    {uiIsEn ? 'PV Array (DC kWp)' : 'الألواح وقدرة DC (kWp)'}
+                                  </td>
+                                  {comparisonOffersWithDeltas.map((o) => {
+                                    const panList = normalizeOfferPanels(o);
+                                    const invList = normalizeOfferInverters(o);
+                                    const invAcKw =
+                                      Number(
+                                        invList.reduce((s, inv) => s + Math.max(0, inv.quantity) * Math.max(0, inv.powerKw), 0).toFixed(2)
+                                      ) ||
+                                      o.inverterPowerKw ||
+                                      0;
+                                    const dcAc = invAcKw > 0 && o.capacityKw > 0 ? (o.capacityKw / invAcKw).toFixed(2) : null;
+                                    return (
+                                      <td key={`bld-pan-${o.id}`} className="p-2 text-center font-mono text-slate-200">
+                                        <div className="font-bold text-amber-300">
+                                          {o.capacityKw} kWp {dcAc ? <span className="text-[10px] text-sky-300">(DC/AC {dcAc})</span> : null}
+                                        </div>
+                                        <div className="text-[10px] text-slate-300">
+                                          {panList.length > 0
+                                            ? panList.map((p) => `${p.quantity} × ${p.powerW}W ${p.brand}`).join(' + ')
+                                            : `${o.panelCount} × ${o.panelPowerW}W (${o.panelBrand})`}
+                                        </div>
+                                      </td>
+                                    );
+                                  })}
+                                </tr>
+                                <tr>
+                                  <td className="p-2 font-bold text-cyan-300">
+                                    {uiIsEn ? 'Battery Brand & Model' : 'الشركة والموديل (البطاريات)'}
+                                  </td>
+                                  {comparisonOffersWithDeltas.map((o) => {
+                                    const bm = normalizeOfferBatteries(o);
+                                    return (
+                                      <td key={`bld-bm-${o.id}`} className="p-2 text-center text-slate-200">
+                                        {bm.totalKwh > 0
+                                          ? uiIsEn
+                                            ? bm.summaryTextEn
+                                            : bm.summaryTextAr
+                                          : uiIsEn
+                                            ? 'Battery-Free'
+                                            : 'بدون بطاريات'}
+                                      </td>
+                                    );
+                                  })}
+                                </tr>
+                                <tr>
+                                  <td className="p-2 font-bold text-cyan-300">
+                                    {uiIsEn ? 'Battery Quantity' : 'عدد البطاريات'}
+                                  </td>
                                   {comparisonOffersWithDeltas.map((o) => {
                                     const bm = normalizeOfferBatteries(o);
                                     return (
@@ -4803,7 +5157,9 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
                                   })}
                                 </tr>
                                 <tr>
-                                  <td className="p-2 font-bold text-cyan-300">سعة البطارية الواحدة (kWh)</td>
+                                  <td className="p-2 font-bold text-cyan-300">
+                                    {uiIsEn ? 'Capacity per Battery (kWh)' : 'سعة البطارية الواحدة (kWh)'}
+                                  </td>
                                   {comparisonOffersWithDeltas.map((o) => {
                                     const bm = normalizeOfferBatteries(o);
                                     return (
@@ -4818,7 +5174,9 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
                                   })}
                                 </tr>
                                 <tr>
-                                  <td className="p-2 font-bold text-emerald-300">إجمالي التخزين (kWh)</td>
+                                  <td className="p-2 font-bold text-emerald-300">
+                                    {uiIsEn ? 'Total Storage (kWh)' : 'إجمالي التخزين (kWh)'}
+                                  </td>
                                   {comparisonOffersWithDeltas.map((o) => {
                                     const bm = normalizeOfferBatteries(o);
                                     return (
@@ -4829,7 +5187,9 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
                                   })}
                                 </tr>
                                 <tr>
-                                  <td className="p-2 font-bold text-sky-300">سعر البيع لكل kWp</td>
+                                  <td className="p-2 font-bold text-sky-300">
+                                    {uiIsEn ? 'Selling Price per kWp' : 'سعر البيع لكل kWp'}
+                                  </td>
                                   {comparisonOffersWithDeltas.map((o) => (
                                     <td key={`bld-skw-${o.id}`} className="p-2 text-center font-mono text-sky-300">
                                       {o.sellingPricePerKwIls ? `${formatMoney(o.sellingPricePerKwIls)}/kWp` : '—'}
@@ -4837,7 +5197,9 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
                                   ))}
                                 </tr>
                                 <tr>
-                                  <td className="p-2 font-bold text-cyan-300">سعر التخزين لكل kWh</td>
+                                  <td className="p-2 font-bold text-cyan-300">
+                                    {uiIsEn ? 'Storage Price per kWh' : 'سعر التخزين لكل kWh'}
+                                  </td>
                                   {comparisonOffersWithDeltas.map((o) => (
                                     <td key={`bld-skwh-${o.id}`} className="p-2 text-center font-mono text-cyan-300">
                                       {o.batteryKwh > 0
@@ -4849,7 +5211,9 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
                                 {canViewFinancials && comparisonViewMode === 'management' && (
                                   <>
                                     <tr className="bg-[#2457C5]/10">
-                                      <td className="p-2 font-bold text-sky-200">التكلفة الفعلية للنظام</td>
+                                      <td className="p-2 font-bold text-sky-200">
+                                        {uiIsEn ? 'Actual System Cost' : 'التكلفة الفعلية للنظام'}
+                                      </td>
                                       {comparisonOffersWithDeltas.map((o) => (
                                         <td key={`bld-cost-${o.id}`} className="p-2 text-center font-mono font-bold text-white">
                                           {formatMoney(o.totalSystemCostIls || 0)}
@@ -4857,7 +5221,9 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
                                       ))}
                                     </tr>
                                     <tr className="bg-[#2457C5]/10">
-                                      <td className="p-2 font-bold text-sky-200">تكلفة/kWp & تكلفة بطارية/kWh</td>
+                                      <td className="p-2 font-bold text-sky-200">
+                                        {uiIsEn ? 'Cost/kWp & Battery/kWh' : 'تكلفة/kWp & تكلفة بطارية/kWh'}
+                                      </td>
                                       {comparisonOffersWithDeltas.map((o) => (
                                         <td key={`bld-uc-${o.id}`} className="p-2 text-center font-mono text-slate-300 text-[10px]">
                                           <div>{formatMoney(o.costPerKwIls || 0)}/kWp</div>
@@ -4868,25 +5234,35 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
                                       ))}
                                     </tr>
                                     <tr className="bg-[#2457C5]/10">
-                                      <td className="p-2 font-bold text-emerald-300">صافي الربح (هامش % / إضافة %)</td>
+                                      <td className="p-2 font-bold text-emerald-300">
+                                        {uiIsEn ? 'Net Profit (Margin% / Markup%)' : 'صافي الربح (هامش % / إضافة %)'}
+                                      </td>
                                       {comparisonOffersWithDeltas.map((o) => (
                                         <td key={`bld-prof-${o.id}`} className="p-2 text-center font-mono font-bold text-emerald-300">
                                           <div>{formatMoney(o.profitAmountIls || 0)}</div>
                                           <div className="text-[10px] text-slate-300">
-                                            هامش {o.profitPercentage ?? 0}% · إضافة {o.markupPercentage ?? 0}%
+                                            {uiIsEn
+                                              ? `Margin ${o.profitPercentage ?? 0}% · Markup ${o.markupPercentage ?? 0}%`
+                                              : `هامش ${o.profitPercentage ?? 0}% · إضافة ${o.markupPercentage ?? 0}%`}
                                           </div>
                                         </td>
                                       ))}
                                     </tr>
                                     <tr className="bg-[#2457C5]/10">
-                                      <td className="p-2 font-bold text-amber-300">الحد الأدنى للبيع & فرق التكلفة عن المرجع</td>
+                                      <td className="p-2 font-bold text-amber-300">
+                                        {uiIsEn ? 'Min Sell Price & Cost Delta' : 'الحد الأدنى للبيع & فرق التكلفة عن المرجع'}
+                                      </td>
                                       {comparisonOffersWithDeltas.map((o) => (
                                         <td key={`bld-min-${o.id}`} className="p-2 text-center font-mono text-[10px]">
-                                          <div className="text-amber-300">أدنى: {formatMoney(o.minSellingPriceIls || 0)}</div>
+                                          <div className="text-amber-300">
+                                            {uiIsEn ? 'Min:' : 'أدنى:'} {formatMoney(o.minSellingPriceIls || 0)}
+                                          </div>
                                           <div className="text-slate-300">
-                                            فرق التكلفة:{' '}
+                                            {uiIsEn ? 'Cost Δ:' : 'فرق التكلفة:'}{' '}
                                             {(o.costDeltaVsBaselineIls || 0) === 0
-                                              ? 'مرجع (0)'
+                                              ? uiIsEn
+                                                ? 'Baseline (0)'
+                                                : 'مرجع (0)'
                                               : `${(o.costDeltaVsBaselineIls || 0) > 0 ? '+' : ''}${formatMoney(o.costDeltaVsBaselineIls || 0)}`}
                                           </div>
                                         </td>
@@ -4895,12 +5271,39 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
                                   </>
                                 )}
                                 <tr>
-                                  <td className="p-2 font-bold text-amber-400">السعر النهائي للعميل</td>
+                                  <td className="p-2 font-bold text-amber-400">
+                                    {uiIsEn ? 'Customer Final Price' : 'السعر النهائي للعميل'}
+                                  </td>
                                   {comparisonOffersWithDeltas.map((o) => (
                                     <td key={`bld-fp-${o.id}`} className="p-2 text-center font-mono font-black text-amber-300">
                                       {formatMoney(o.finalPriceIls)}
                                     </td>
                                   ))}
+                                </tr>
+                                <tr>
+                                  <td className="p-2 font-bold text-indigo-300">
+                                    {uiIsEn ? 'Baseline Delta (Δ)' : 'الفرق عن المرجع (Δ)'}
+                                  </td>
+                                  {comparisonOffersWithDeltas.map((o) => {
+                                    const pDelta = o.priceDeltaVsBaselineIls || 0;
+                                    const profDelta = o.profitDeltaVsBaselineIls || 0;
+                                    return (
+                                      <td key={`bld-delta-${o.id}`} className="p-2 text-center font-mono text-[10px]">
+                                        <div className={pDelta === 0 ? 'text-slate-400' : pDelta > 0 ? 'text-amber-300' : 'text-emerald-300'}>
+                                          {pDelta === 0
+                                            ? uiIsEn
+                                              ? 'Baseline Option'
+                                              : 'خيار مرجعي'
+                                            : `${uiIsEn ? 'Price:' : 'السعر:'} ${pDelta > 0 ? '+' : ''}${formatMoney(pDelta)}`}
+                                        </div>
+                                        {canViewFinancials && comparisonViewMode === 'management' && pDelta !== 0 && (
+                                          <div className={profDelta >= 0 ? 'text-emerald-300' : 'text-rose-300'}>
+                                            {uiIsEn ? 'Profit:' : 'الربح:'} {profDelta > 0 ? '+' : ''}{formatMoney(profDelta)}
+                                          </div>
+                                        )}
+                                      </td>
+                                    );
+                                  })}
                                 </tr>
                               </tbody>
                             </table>
@@ -5680,10 +6083,10 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
               className={`xl:sticky xl:top-20 space-y-3 ${
                 livePreviewOpen
                   ? isComparisonOffer
-                    ? 'xl:col-span-5'
+                    ? 'xl:col-span-4'
                     : 'xl:col-span-4'
                   : isComparisonOffer
-                    ? 'xl:col-span-4'
+                    ? 'xl:col-span-12'
                     : 'xl:col-span-3'
               }`}
             >

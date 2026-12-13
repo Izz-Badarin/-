@@ -5207,6 +5207,7 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
           savedQuotations={savedQuotations}
           savedContracts={savedContracts}
           reservedByProductId={reservedByProductId}
+          energySettings={energySettings}
           onAddClient={onAddClient}
           onUpdateClient={onUpdateClient}
           onAppendAuditLog={onAppendAuditLog}
@@ -5261,7 +5262,14 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
 
             const newContractNum = generateUniqueContractNumber(savedContracts);
             const targetCurrency: ContractCurrencyCode = draft.currency || matchingQuotation?.currency || 'ILS';
-            const mappedSelected = draft.items.map((qi) => {
+            const physicalItems = draft.items.filter(
+              (qi) =>
+                !qi.productId?.startsWith('bos-') &&
+                !qi.productId?.startsWith('cmp-extra-') &&
+                !(qi.isCustom && !products.some((p) => p.id === qi.productId))
+            );
+            const newlyCreatedCatalogItems: ContractEquipmentItem[] = [];
+            const mappedSelected = physicalItems.map((qi) => {
               const found = catalog.find(
                 (c) => c.linkedProductId === qi.productId || findLinkedProduct(c)?.id === qi.productId
               );
@@ -5274,13 +5282,42 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
               }
               const prod = products.find((p) => p.id === qi.productId);
               const newEqId = `eq-qt-${qi.productId}-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+              const inferredCat = prod
+                ? mapWarehouseCategoryToContractCategory(prod.category)
+                : qi.category === 'panels'
+                  ? 'ألواح شمسية'
+                  : qi.category === 'inverters'
+                    ? 'محولات (Inverter)'
+                    : qi.category === 'batteries'
+                      ? 'بطاريات'
+                      : qi.category === 'breakers'
+                        ? 'قواطع وحماية'
+                        : qi.category === 'cables'
+                          ? 'كوابل'
+                          : 'هياكل وتركيب';
+              const inferredPowerMatch = qi.name.match(/(\d+(?:\.\d+)?)\s*(kw|kwh|w)/i);
+              const inferredPower = inferredPowerMatch
+                ? inferredPowerMatch[2].toLowerCase() === 'w'
+                  ? Number(inferredPowerMatch[1])
+                  : Number(inferredPowerMatch[1])
+                : 0;
               const createdEq: ContractEquipmentItem = {
                 id: newEqId,
-                category: prod ? mapWarehouseCategoryToContractCategory(prod.category) : 'هياكل وتركيب',
+                category: inferredCat,
                 name: qi.name,
-                warranty: '5 سنوات',
-                power: 0,
-                powerType: 'none',
+                warranty: qi.warranty || '5 سنوات',
+                power:
+                  prod?.technicalSpecs?.ratedPowerKw ||
+                  prod?.technicalSpecs?.capacityKwh ||
+                  prod?.technicalSpecs?.wattage ||
+                  inferredPower ||
+                  0,
+                powerType:
+                  qi.category === 'panels'
+                    ? 'solar_w'
+                    : qi.category === 'inverters'
+                      ? 'inverter_kw'
+                      : 'none',
                 linkedProductId: prod?.id,
                 suppliers: [
                   {
@@ -5292,15 +5329,18 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
                   },
                 ],
               };
-              setCatalog((prev) => [createdEq, ...prev]);
+              newlyCreatedCatalogItems.push(createdEq);
               return {
                 eqId: newEqId,
                 qty: Math.max(1, Number(qi.qty) || 1),
                 supplierId: createdEq.suppliers[0].supplierId,
               };
             });
+            if (newlyCreatedCatalogItems.length > 0) {
+              setCatalog((prev) => [...newlyCreatedCatalogItems, ...prev]);
+            }
 
-            const warehouseLines: ContractWarehouseProductLine[] = draft.items.map((qi) => {
+            const warehouseLines: ContractWarehouseProductLine[] = physicalItems.map((qi) => {
               const prod = products.find((p) => p.id === qi.productId);
               return {
                 productId: qi.productId,
@@ -5313,6 +5353,29 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
                 discountAmount: Number(qi.discountAmount) || 0,
               };
             });
+
+            const sumBosItem = (pid: string) =>
+              draft.items
+                .filter((qi) => qi.productId === pid)
+                .reduce((s, qi) => s + Math.max(0, Number(qi.qty) || 1) * Math.max(0, Number(qi.price) || 0), 0);
+
+            const bosIron = draft.comparisonOffer?.ironAndMountingCostIls ?? sumBosItem('bos-iron');
+            const bosBreakers = draft.comparisonOffer?.breakersAndAccessoriesCostIls ?? sumBosItem('bos-breakers');
+            const bosCables = draft.comparisonOffer?.cablesCostIls ?? sumBosItem('bos-cables');
+            const bosInstall = draft.comparisonOffer?.installationAndLaborCostIls ?? sumBosItem('bos-install');
+            const bosExtra = draft.comparisonOffer?.additionalCostsIls ?? sumBosItem('bos-extra');
+            const bosCustomItemsCost = draft.items
+              .filter(
+                (qi) =>
+                  qi.productId?.startsWith('bos-cust-') ||
+                  qi.productId?.startsWith('cmp-extra-') ||
+                  (qi.isCustom &&
+                    !['bos-iron', 'bos-breakers', 'bos-cables', 'bos-install', 'bos-extra'].includes(
+                      qi.productId || ''
+                    ) &&
+                    !products.some((p) => p.id === qi.productId))
+              )
+              .reduce((s, qi) => s + Math.max(0, Number(qi.qty) || 1) * Math.max(0, Number(qi.price) || 0), 0);
 
             const totalIls = Number(draft.totalAmountIls) || 0;
             const totalInContractCurrency = Number(
@@ -5343,6 +5406,28 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
               .filter(Boolean)
               .join('\n');
 
+            const convertedPowerType: ContractPowerSourceType =
+              draft.systemType === 'On-Grid'
+                ? 'grid'
+                : draft.systemType === 'Off-Grid'
+                  ? 'battery'
+                  : 'hybrid';
+            const effectiveCatalog =
+              newlyCreatedCatalogItems.length > 0
+                ? [...newlyCreatedCatalogItems, ...catalog]
+                : catalog;
+            const baseReservations = buildContractReservationsForState(
+              newId,
+              {
+                contractNumber: newContractNum,
+                selectedItems: mappedSelected,
+                selectedWarehouseProducts: warehouseLines,
+              },
+              products,
+              effectiveCatalog,
+              'reserved'
+            );
+
             const convertedState: ContractState = {
               ...DEFAULT_CONTRACT_STATE,
               contractType: 'turnkey',
@@ -5353,9 +5438,18 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
               clientId: draft.clientId || '',
               clientPhone: draft.clientPhone || '',
               clientAddress: draft.clientAddress || 'الخليل - فلسطين',
+              powerType: convertedPowerType,
+              voltageClass: draft.voltageClass,
               contractTotal: totalInContractCurrency,
               discount: draft.discount,
               extraCharges: draft.extraCharges || matchingQuotation?.extraCharges,
+              steelMountingCost: bosIron > 0 ? bosIron : DEFAULT_CONTRACT_STATE.steelMountingCost,
+              breakersAccessoriesCost: bosBreakers > 0 ? bosBreakers : DEFAULT_CONTRACT_STATE.breakersAccessoriesCost,
+              laborCost: bosInstall > 0 ? bosInstall : DEFAULT_CONTRACT_STATE.laborCost,
+              additionalCosts:
+                bosCables + bosExtra + bosCustomItemsCost > 0
+                  ? bosCables + bosExtra + bosCustomItemsCost
+                  : DEFAULT_CONTRACT_STATE.additionalCosts,
               taxMode: draft.taxMode === 'exclusive' ? 'exclusive' : 'inclusive',
               downPayment: initialMilestones[0]?.amount ?? Number((totalInContractCurrency * 0.5).toFixed(2)),
               installmentsCount: Math.max(1, initialMilestones.length - 1),
@@ -5372,6 +5466,7 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
               customTerms: termLines,
               selectedItems: mappedSelected,
               selectedWarehouseProducts: warehouseLines,
+              inventoryReservations: baseReservations,
               contractStatus: 'active',
               executionStage: 'new',
               quotationId: draft.quotationId,

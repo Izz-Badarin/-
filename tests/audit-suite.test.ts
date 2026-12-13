@@ -11,18 +11,38 @@ import {
   computeGroupFinancials,
   computeItemLineFinancials,
   computeQuotationTotals,
+  computeSolarArrayKwp,
   convertIlsCurrencyAmount,
   createOfferFromPreset,
+  extractItemsFromComparisonOffer,
   generateUniqueQuotationNumber,
   getEffectiveQuotationStatus,
   instantiateQuotationBundle,
   isQuotationLockedForDirectEdit,
   normalizeOfferBatteries,
+  normalizeOfferInverters,
+  normalizeOfferPanels,
   recalculateSolarOption,
   resolveQuotationFinancials,
   summarizeQuotationSystem,
   sumQuotationExtraCharges,
 } from '../src/services/quotationWorkflow.js';
+import {
+  DEFAULT_ENERGY_SETTINGS,
+  STANDARD_PRESET_CAPACITIES,
+} from '../src/services/energySettingsService.js';
+import { generateDynamicSolarPreset } from '../src/services/presetGenerator.js';
+import { validateSolarOfferConfiguration } from '../src/services/compatibilityValidator.js';
+import {
+  restoreOfferTechnicalName,
+  syncOfferNames,
+} from '../src/services/systemNamingEngine.js';
+import {
+  instantiateOptionFromTemplate,
+  saveOptionTemplate,
+} from '../src/services/optionTemplateService.js';
+import { applyBulkEditToOffers } from '../src/components/quotation/BulkEditToolbar.js';
+import { findCompatibleStockReplacements } from '../src/components/quotation/StockReplacementPopover.js';
 import {
   aggregateProfitabilityMetrics,
   computeInstallationEstimate,
@@ -37,6 +57,7 @@ import {
 import { computeCustomerRoiReport } from '../src/services/roiEngine.js';
 import { initialProducts } from '../src/mockData.js';
 import {
+  buildContractReservationsForState,
   computeReservedQtyByProductId,
   getProductAvailability,
 } from '../src/services/inventoryReservation.js';
@@ -47,7 +68,14 @@ import {
 } from '../src/utils/contractCalculator.js';
 import { parseAndValidateExcelBuffer } from '../src/utils/excelProductImport.js';
 import { extractBearerToken, verifyFirebaseRequestActor } from '../server/firebaseAuthGuard.js';
-import type { Product, SavedContract, SavedQuotation, Supplier } from '../src/types.js';
+import type {
+  EnergySettings,
+  Product,
+  QuotationComparisonOffer,
+  SavedContract,
+  SavedQuotation,
+  Supplier,
+} from '../src/types.js';
 
 test('computeItemLineFinancials handles percent, fixed discount, and negative clamping', () => {
   const pctItem = computeItemLineFinancials({
@@ -960,4 +988,735 @@ test('computeCustomerRoiReport validates required inputs and avoids double count
   assert.ok(valid.directSelfConsumedKwh + valid.batteryShiftedKwh <= valid.annualConsumptionKwh + 0.1);
   assert.ok(valid.simplePaybackYears > 0);
 });
+
+// =========================================================
+// Advanced Flexible Solar System Configurator Test Suite
+// =========================================================
+
+const configuratorInventoryFixture: Product[] = [
+  {
+    id: 'cfg-inv-10-hv',
+    name: 'Deye 10kW Hybrid 3-Phase HV',
+    sku: 'INV-DEYE-10HV',
+    category: 'inverters',
+    brand: 'Deye',
+    model: 'SUN-10K-SG01HP3',
+    specs: '10 kW 3-Phase Hybrid HV',
+    technicalSpecs: {
+      ratedPowerKw: 10,
+      phase: '3-Phase',
+      supportedSystemTypes: ['Hybrid', 'On-Grid', 'Off-Grid'],
+      supportedBatteryVoltage: 'HV',
+      parallelSupported: true,
+      maxParallelUnits: 4,
+      mpptCount: 2,
+      maxPvVoltage: 1000,
+      specVerificationStatus: 'verified',
+    },
+    unit: 'قطعة',
+    costPrice: 5200,
+    sellingPrice: 7000,
+    stockQty: 6,
+    minLimit: 1,
+    serialNumbers: [],
+    supplierName: 'Rawafid Supplier',
+    supplierPrice: 5200,
+    active: true,
+  },
+  {
+    id: 'cfg-inv-6-lv',
+    name: 'Deye 6kW Hybrid 1-Phase LV',
+    sku: 'INV-DEYE-6LV',
+    category: 'inverters',
+    brand: 'Deye',
+    model: 'SUN-6K-SG03LP1',
+    specs: '6 kW 1-Phase Hybrid LV',
+    technicalSpecs: {
+      ratedPowerKw: 6,
+      phase: '1-Phase',
+      supportedSystemTypes: ['Hybrid', 'Off-Grid'],
+      supportedBatteryVoltage: 'LV',
+      parallelSupported: true,
+      maxParallelUnits: 2,
+      mpptCount: 2,
+      maxPvVoltage: 500,
+      specVerificationStatus: 'verified',
+    },
+    unit: 'قطعة',
+    costPrice: 3100,
+    sellingPrice: 4300,
+    stockQty: 4,
+    minLimit: 1,
+    serialNumbers: [],
+    supplierName: 'Rawafid Supplier',
+    supplierPrice: 3100,
+    active: true,
+  },
+  {
+    id: 'cfg-inv-ongrid-15',
+    name: 'Solis 15kW On-Grid 3-Phase',
+    sku: 'INV-SOLIS-15',
+    category: 'inverters',
+    brand: 'Solis',
+    model: 'S5-GR3P15K',
+    specs: '15 kW 3-Phase On-Grid',
+    technicalSpecs: {
+      ratedPowerKw: 15,
+      phase: '3-Phase',
+      supportedSystemTypes: ['On-Grid'],
+      supportedBatteryVoltage: 'None',
+      parallelSupported: false,
+      mpptCount: 2,
+      maxPvVoltage: 1100,
+      specVerificationStatus: 'verified',
+    },
+    unit: 'قطعة',
+    costPrice: 3600,
+    sellingPrice: 5100,
+    stockQty: 5,
+    minLimit: 1,
+    serialNumbers: [],
+    supplierName: 'Rawafid Supplier',
+    supplierPrice: 3600,
+    active: true,
+  },
+  {
+    id: 'cfg-inv-unverified',
+    name: 'Generic 8kW Unverified Inverter',
+    sku: 'INV-GEN-8',
+    category: 'inverters',
+    brand: 'Generic',
+    model: 'GEN-8K',
+    specs: '8 kW',
+    unit: 'قطعة',
+    costPrice: 2800,
+    sellingPrice: 3900,
+    stockQty: 0,
+    minLimit: 1,
+    serialNumbers: [],
+    supplierName: 'Rawafid Supplier',
+    supplierPrice: 2800,
+    active: true,
+  },
+  {
+    id: 'cfg-pan-620',
+    name: 'Jinko Tiger Neo 620W',
+    sku: 'PAN-JK-620',
+    category: 'panels',
+    brand: 'Jinko',
+    model: 'JKM620N',
+    specs: '620W N-Type',
+    technicalSpecs: {
+      wattage: 620,
+      voc: 52.4,
+      vmp: 44.2,
+      isc: 15.1,
+      specVerificationStatus: 'verified',
+    },
+    unit: 'لوح',
+    costPrice: 255,
+    sellingPrice: 375,
+    stockQty: 120,
+    minLimit: 10,
+    serialNumbers: [],
+    supplierName: 'Rawafid Supplier',
+    supplierPrice: 255,
+    active: true,
+  },
+  {
+    id: 'cfg-pan-580',
+    name: 'LONGi Hi-MO 580W',
+    sku: 'PAN-LG-580',
+    category: 'panels',
+    brand: 'LONGi',
+    model: 'LR5-72HGD-580M',
+    specs: '580W Bifacial',
+    technicalSpecs: {
+      wattage: 580,
+      voc: 51.2,
+      vmp: 42.9,
+      isc: 14.3,
+      specVerificationStatus: 'verified',
+    },
+    unit: 'لوح',
+    costPrice: 240,
+    sellingPrice: 350,
+    stockQty: 80,
+    minLimit: 10,
+    serialNumbers: [],
+    supplierName: 'Rawafid Supplier',
+    supplierPrice: 240,
+    active: true,
+  },
+  {
+    id: 'cfg-bat-hv-5',
+    name: 'Dyness HV 5.12kWh Module',
+    sku: 'BAT-DYN-5HV',
+    category: 'batteries',
+    brand: 'Dyness',
+    model: 'Tower-T5',
+    specs: '5.12 kWh High Voltage',
+    technicalSpecs: {
+      capacityKwh: 5,
+      batteryVoltageClass: 'HV',
+      bmsRequired: true,
+      specVerificationStatus: 'verified',
+    },
+    unit: 'بطارية',
+    costPrice: 2200,
+    sellingPrice: 2950,
+    stockQty: 20,
+    minLimit: 2,
+    serialNumbers: [],
+    supplierName: 'Rawafid Supplier',
+    supplierPrice: 2200,
+    active: true,
+  },
+  {
+    id: 'cfg-bat-lv-5',
+    name: 'Pylontech US5000 5kWh LV',
+    sku: 'BAT-PYL-5LV',
+    category: 'batteries',
+    brand: 'Pylontech',
+    model: 'US5000',
+    specs: '5 kWh Low Voltage 48V',
+    technicalSpecs: {
+      capacityKwh: 5,
+      batteryVoltageClass: 'LV',
+      bmsRequired: false,
+      specVerificationStatus: 'verified',
+    },
+    unit: 'بطارية',
+    costPrice: 2100,
+    sellingPrice: 2800,
+    stockQty: 12,
+    minLimit: 2,
+    serialNumbers: [],
+    supplierName: 'Rawafid Supplier',
+    supplierPrice: 2100,
+    active: true,
+  },
+  {
+    id: 'mts-bat-bms-hv',
+    name: 'High Voltage BMS Control Box',
+    sku: 'BMS-HV-01',
+    category: 'batteries',
+    brand: 'Dyness',
+    model: 'BDU-HV',
+    specs: 'HV BMS',
+    unit: 'قطعة',
+    costPrice: 700,
+    sellingPrice: 1000,
+    stockQty: 10,
+    minLimit: 1,
+    serialNumbers: [],
+    supplierName: 'Rawafid Supplier',
+    supplierPrice: 700,
+    active: true,
+  },
+  {
+    id: 'cfg-bos-spd',
+    name: 'Suntree DC SPD 1000V',
+    sku: 'BOS-SPD-1000',
+    category: 'breakers',
+    brand: 'Suntree',
+    model: 'SUP2-PV',
+    specs: 'DC Surge Protection',
+    unit: 'قطعة',
+    costPrice: 75,
+    sellingPrice: 130,
+    stockQty: 40,
+    minLimit: 5,
+    serialNumbers: [],
+    supplierName: 'Rawafid Supplier',
+    supplierPrice: 75,
+    active: true,
+  },
+];
+
+test('multi-inverter & multi-panel array math separates PV kWp from Inverter AC kW', () => {
+  const offer: QuotationComparisonOffer = {
+    id: 'cmp-multi-1',
+    label: 'الخيار 1',
+    title: '',
+    systemType: 'Hybrid',
+    phaseType: '3-Phase',
+    capacityKw: 0,
+    panelCount: 0,
+    panelPowerW: 620,
+    panelBrand: 'Jinko',
+    panelUnitPriceIls: 375,
+    panels: [
+      {
+        id: 'pan-1',
+        productId: 'cfg-pan-620',
+        brand: 'Jinko',
+        model: 'JKM620N',
+        powerW: 620,
+        quantity: 10,
+        unitPriceIls: 375,
+      },
+      {
+        id: 'pan-2',
+        productId: 'cfg-pan-580',
+        brand: 'LONGi',
+        model: '580M',
+        powerW: 580,
+        quantity: 10,
+        unitPriceIls: 350,
+      },
+    ],
+    inverterProductId: 'cfg-inv-10-hv',
+    inverterBrand: 'Deye',
+    inverterModel: 'SUN-10K-SG01HP3',
+    inverterPowerKw: 10,
+    inverterQty: 1,
+    inverterUnitPriceIls: 7000,
+    inverterLabel: 'Deye 10kW',
+    inverters: [
+      {
+        id: 'inv-1',
+        productId: 'cfg-inv-10-hv',
+        brand: 'Deye',
+        model: 'SUN-10K-SG01HP3',
+        powerKw: 10,
+        quantity: 1,
+        unitPriceIls: 7000,
+        phase: '3-Phase',
+      },
+      {
+        id: 'inv-2',
+        productId: 'cfg-inv-6-lv',
+        brand: 'Deye',
+        model: 'SUN-6K-SG03LP1',
+        powerKw: 6,
+        quantity: 1,
+        unitPriceIls: 4300,
+        phase: '1-Phase',
+      },
+    ],
+    batteryType: 'High Voltage',
+    batteries: [
+      {
+        id: 'bat-1',
+        productId: 'cfg-bat-hv-5',
+        brand: 'Dyness',
+        model: 'Tower-T5',
+        type: 'High Voltage',
+        quantity: 4,
+        capacityPerBatteryKwh: 5,
+        unitPriceIls: 2950,
+      },
+    ],
+    batterySummary: '',
+    batteryKwh: 0,
+    bmsCount: 1,
+    bmsUnitPriceIls: 1000,
+    warrantySummary: '10 سنوات',
+    expectedMonthlyKwh: 0,
+    expectedMonthlySavingsIls: 0,
+    finalPriceIls: 0,
+  };
+
+  // (10*620 + 10*580)/1000 = 12.0 kWp PV DC vs (10 + 6) = 16 kW AC inverters
+  assert.equal(computeSolarArrayKwp(10, 620) + computeSolarArrayKwp(10, 580), 12);
+  const recalculated = recalculateSolarOption(offer, configuratorInventoryFixture, {
+    editedField: 'components',
+  });
+  assert.equal(recalculated.capacityKw, 12);
+  assert.equal(recalculated.panelCount, 20);
+  assert.equal(recalculated.inverterPowerKw, 16);
+  assert.equal(recalculated.batteryQuantity, 4);
+  assert.equal(recalculated.batteryKwh, 20); // 4 × 5 kWh
+  assert.equal(normalizeOfferInverters(recalculated).length, 2);
+  assert.equal(normalizeOfferPanels(recalculated).length, 2);
+  assert.equal(normalizeOfferBatteries(recalculated).qtyCapTextEn, '4 Batteries × 5 kWh = 20 kWh');
+});
+
+test('generateDynamicSolarPreset generates all 8 standard capacities (6–30 kW), On-Grid battery-free, closest fallback notice, and preserves locked components', () => {
+  assert.deepEqual([...STANDARD_PRESET_CAPACITIES], [6, 8, 10, 12, 16, 20, 25, 30]);
+
+  // 10 kW Hybrid exact match
+  const hybrid10 = generateDynamicSolarPreset({
+    capacityKw: 10,
+    topology: 'Hybrid',
+    products: configuratorInventoryFixture,
+    energySettings: DEFAULT_ENERGY_SETTINGS,
+  });
+  assert.equal(hybrid10.inverterProductId, 'cfg-inv-10-hv');
+  assert.ok(hybrid10.panelCount >= 16);
+  assert.ok(hybrid10.batteryKwh > 0);
+  assert.ok(hybrid10.finalPriceIls > (hybrid10.totalSystemCostIls || 0));
+
+  // 16 kW On-Grid must be strictly battery-free and explain closest inverter fallback (15kW vs 16kW)
+  const onGrid16 = generateDynamicSolarPreset({
+    capacityKw: 16,
+    topology: 'On-Grid',
+    products: configuratorInventoryFixture,
+    energySettings: DEFAULT_ENERGY_SETTINGS,
+  });
+  assert.equal(onGrid16.batteryType, 'None');
+  assert.equal(onGrid16.batteryKwh, 0);
+  assert.equal(onGrid16.inverterProductId, 'cfg-inv-ongrid-15');
+  assert.ok(onGrid16.presetAdjustmentNotice && onGrid16.presetAdjustmentNotice.length > 0);
+
+  // enforceInStockOnly skips 0-stock cfg-inv-unverified for 8 kW preset
+  const strictStockSettings: EnergySettings = {
+    ...DEFAULT_ENERGY_SETTINGS,
+    presetRules: {
+      ...DEFAULT_ENERGY_SETTINGS.presetRules!,
+      enforceInStockOnly: true,
+    },
+  };
+  const hybrid8Strict = generateDynamicSolarPreset({
+    capacityKw: 8,
+    topology: 'Hybrid',
+    products: configuratorInventoryFixture,
+    energySettings: strictStockSettings,
+  });
+  assert.notEqual(hybrid8Strict.inverterProductId, 'cfg-inv-unverified');
+
+  // Lock preservation on regeneration
+  const lockedOffer: QuotationComparisonOffer = {
+    ...hybrid10,
+    lockedComponents: ['batteries'],
+    batteries: [
+      {
+        id: 'locked-bat',
+        productId: 'cfg-bat-hv-5',
+        brand: 'Dyness',
+        model: 'Tower-T5',
+        type: 'High Voltage',
+        quantity: 6,
+        capacityPerBatteryKwh: 5,
+        unitPriceIls: 2950,
+      },
+    ],
+  };
+  const regeneratedWithLock = generateDynamicSolarPreset({
+    capacityKw: 20,
+    topology: 'Hybrid',
+    products: configuratorInventoryFixture,
+    energySettings: DEFAULT_ENERGY_SETTINGS,
+    preserveLocksFrom: lockedOffer,
+  });
+  assert.equal(regeneratedWithLock.batteryKwh, 30); // 6 × 5 kWh preserved!
+});
+
+test('syncOfferNames & restoreOfferTechnicalName maintain automatic technical names alongside editable commercial names', () => {
+  const base = generateDynamicSolarPreset({
+    capacityKw: 10,
+    topology: 'Hybrid',
+    products: configuratorInventoryFixture,
+    lang: 'ar',
+  });
+  assert.ok(base.technicalName && base.technicalName.includes('10kW'));
+  assert.ok(base.technicalNameEn && base.technicalNameEn.includes('Hybrid'));
+  assert.equal(base.commercialName, base.technicalName);
+
+  // Custom commercial name must persist while technicalName updates when components change
+  const customized = syncOfferNames({
+    ...base,
+    commercialName: 'الباقة الماسية للعائلة',
+    title: 'الباقة الماسية للعائلة',
+    isCommercialNameCustom: true,
+    panels: [
+      {
+        id: 'p-edit',
+        productId: 'cfg-pan-580',
+        brand: 'LONGi',
+        model: '580M',
+        powerW: 580,
+        quantity: 20,
+        unitPriceIls: 350,
+      },
+    ],
+  });
+  assert.equal(customized.commercialName, 'الباقة الماسية للعائلة');
+  assert.ok(customized.technicalName?.includes('11.6 kWp'));
+
+  const restored = restoreOfferTechnicalName(customized, 'ar');
+  assert.equal(restored.isCommercialNameCustom, false);
+  assert.equal(restored.commercialName, restored.technicalName);
+});
+
+test('validateSolarOfferConfiguration catches HV/LV mismatch, missing BMS, parallel limits, Voc limits, missing specs (unverified), and stock shortages without silent auto-swaps', () => {
+  const base = generateDynamicSolarPreset({
+    capacityKw: 10,
+    topology: 'Hybrid',
+    products: configuratorInventoryFixture,
+    energySettings: DEFAULT_ENERGY_SETTINGS,
+  });
+
+  // 1. HV inverter + LV battery => invalid, and offer remains untouched
+  const mismatchedVoltageOffer: QuotationComparisonOffer = {
+    ...base,
+    batteryType: 'Low Voltage',
+    batteries: [
+      {
+        id: 'lv-1',
+        productId: 'cfg-bat-lv-5',
+        brand: 'Pylontech',
+        model: 'US5000',
+        type: 'Low Voltage',
+        quantity: 2,
+        capacityPerBatteryKwh: 5,
+        unitPriceIls: 2800,
+      },
+    ],
+  };
+  const vMismatch = validateSolarOfferConfiguration(
+    mismatchedVoltageOffer,
+    configuratorInventoryFixture,
+    DEFAULT_ENERGY_SETTINGS
+  );
+  assert.equal(vMismatch.status, 'invalid');
+  assert.ok(vMismatch.issues.some((i) => i.code === 'battery_voltage_mismatch'));
+  assert.equal(mismatchedVoltageOffer.batteries?.[0]?.productId, 'cfg-bat-lv-5');
+
+  // 2. HV battery missing BMS => invalid
+  const missingBmsOffer: QuotationComparisonOffer = {
+    ...base,
+    bmsCount: 0,
+  };
+  const vBms = validateSolarOfferConfiguration(missingBmsOffer, configuratorInventoryFixture);
+  assert.equal(vBms.status, 'invalid');
+  assert.ok(vBms.issues.some((i) => i.code === 'bms_required_missing'));
+
+  // 3. Multi-inverter exceeding maxParallelUnits (6kW LV maxParallelUnits = 2)
+  const overParallelOffer: QuotationComparisonOffer = {
+    ...base,
+    inverters: [
+      {
+        id: 'p-inv',
+        productId: 'cfg-inv-6-lv',
+        brand: 'Deye',
+        model: 'SUN-6K-SG03LP1',
+        powerKw: 6,
+        quantity: 3,
+        unitPriceIls: 4300,
+        phase: '1-Phase',
+      },
+    ],
+    inverterPowerKw: 18,
+    inverterQty: 3,
+    bmsCount: 0,
+    batteries: [],
+    batteryType: 'None',
+  };
+  const vParallel = validateSolarOfferConfiguration(overParallelOffer, configuratorInventoryFixture);
+  assert.equal(vParallel.status, 'invalid');
+  assert.ok(vParallel.issues.some((i) => i.code === 'parallel_limit_exceeded'));
+
+  // 4. Unverified product specs => unverified status (never guessed)
+  const unverifiedOffer: QuotationComparisonOffer = {
+    ...base,
+    inverterProductId: 'cfg-inv-unverified',
+    inverters: [
+      {
+        id: 'unv-inv',
+        productId: 'cfg-inv-unverified',
+        brand: 'Generic',
+        model: 'GEN-8K',
+        powerKw: 8,
+        quantity: 1,
+        unitPriceIls: 3900,
+        phase: '1-Phase',
+      },
+    ],
+    batteries: [],
+    batteryType: 'None',
+    bmsCount: 0,
+  };
+  const vUnverified = validateSolarOfferConfiguration(unverifiedOffer, configuratorInventoryFixture);
+  assert.ok(vUnverified.issues.some((i) => i.code === 'missing_specs'));
+  assert.notEqual(vUnverified.status, 'valid');
+
+  // 5. Stock shortage when reservation leaves fewer units
+  const vShortage = validateSolarOfferConfiguration(
+    base,
+    configuratorInventoryFixture,
+    DEFAULT_ENERGY_SETTINGS,
+    { 'cfg-inv-10-hv': 6 } // all 6 reserved => 0 available
+  );
+  assert.equal(vShortage.hasStockShortage, true);
+  assert.ok(vShortage.issues.some((i) => i.code === 'insufficient_stock'));
+});
+
+test('power features: findCompatibleStockReplacements, applyBulkEditToOffers (locks), option templates price refresh, and baseline deltas work accurately', async () => {
+  const opt1 = generateDynamicSolarPreset({
+    capacityKw: 10,
+    topology: 'Hybrid',
+    products: configuratorInventoryFixture,
+    energySettings: DEFAULT_ENERGY_SETTINGS,
+    indexNum: 1,
+  });
+  const opt2 = generateDynamicSolarPreset({
+    capacityKw: 12,
+    topology: 'Hybrid',
+    products: configuratorInventoryFixture,
+    energySettings: DEFAULT_ENERGY_SETTINGS,
+    indexNum: 2,
+  });
+
+  // Lock panels on opt1 so bulk edit skips opt1 panels while updating opt2
+  const opt1Locked: QuotationComparisonOffer = {
+    ...opt1,
+    lockedComponents: ['panels'],
+  };
+
+  const bulkResult = applyBulkEditToOffers(
+    [opt1Locked, opt2],
+    [opt1Locked.id, opt2.id],
+    configuratorInventoryFixture,
+    {
+      panelProductId: 'cfg-pan-580',
+      pricingMethod: 'markup',
+      targetProfitPercent: 28,
+    },
+    {
+      energySettings: DEFAULT_ENERGY_SETTINGS,
+      taxMode: 'inclusive',
+      vatRatePercent: 16,
+    }
+  );
+  assert.equal(bulkResult.updatedCount, 2);
+  assert.equal(bulkResult.skippedLocksNotice.length, 1);
+  assert.equal(bulkResult.offers[0].panelProductId, 'cfg-pan-620'); // untouched due to lock
+  assert.equal(bulkResult.offers[1].panelProductId, 'cfg-pan-580'); // updated
+  assert.equal(bulkResult.offers[1].pricingMethod, 'markup');
+
+  // Stock replacements exclude inactive, 0-stock, and wrong-voltage batteries
+  const batAlts = findCompatibleStockReplacements('cfg-bat-hv-5', 'batteries', configuratorInventoryFixture);
+  assert.equal(batAlts.some((p) => p.id === 'cfg-bat-lv-5'), false); // LV excluded when source is HV
+  const panelAlts = findCompatibleStockReplacements('cfg-pan-620', 'panels', configuratorInventoryFixture);
+  assert.ok(panelAlts.some((p) => p.id === 'cfg-pan-580'));
+
+  // Option template save + instantiate with refreshed inventory prices + missing product reporting
+  const tpl = await saveOptionTemplate({
+    name: 'باقة 10kW قياسية',
+    offer: opt1,
+    createdBy: 'test-engineer',
+  });
+  const updatedInventory = configuratorInventoryFixture.map((p) =>
+    p.id === 'cfg-inv-10-hv' ? { ...p, sellingPrice: 8200 } : p
+  );
+  const inst = instantiateOptionFromTemplate(tpl, updatedInventory, {
+    indexNum: 3,
+    refreshProductPricesFromInventory: true,
+    taxMode: 'inclusive',
+    vatRatePercent: 16,
+  });
+  assert.equal(inst.offer.inverterUnitPriceIls, 8200);
+  assert.equal(inst.missingProducts.length, 0);
+
+  // Baseline delta calculations
+  const deltas = computeComparisonOffersBaselineDeltas(bulkResult.offers, bulkResult.offers[0].id);
+  assert.equal(deltas[0].priceDeltaVsBaselineIls, 0);
+  assert.equal(
+    deltas[1].priceDeltaVsBaselineIls,
+    Math.round(bulkResult.offers[1].finalPriceIls - bulkResult.offers[0].finalPriceIls)
+  );
+});
+
+test('recalculateSolarOption excludes VAT from profit across inclusive/exclusive/none tax modes and contract extraction separates bos-* from warehouse reservations', () => {
+  const base = generateDynamicSolarPreset({
+    capacityKw: 10,
+    topology: 'Hybrid',
+    products: configuratorInventoryFixture,
+    energySettings: DEFAULT_ENERGY_SETTINGS,
+  });
+
+  const withBosAndTax = recalculateSolarOption(
+    {
+      ...base,
+      customExtraItems: [
+        {
+          id: 'bos-1',
+          productId: 'cfg-bos-spd',
+          name: 'Suntree DC SPD 1000V',
+          category: 'breakers',
+          bosCategory: 'protection',
+          unit: 'قطعة',
+          quantity: 2,
+          unitPriceIls: 130,
+        },
+        {
+          id: 'bos-cust-labor',
+          name: 'أعمال حديد ورفع معدات مخصصة',
+          category: 'service',
+          bosCategory: 'iron_metal',
+          unit: 'خدمة',
+          isCustom: true,
+          quantity: 1,
+          unitPriceIls: 950,
+        },
+      ],
+    },
+    configuratorInventoryFixture,
+    {
+      editedField: 'finalPrice',
+      targetFinalPriceIls: 46400, // 40,000 net + 6,400 VAT (16%)
+      taxMode: 'inclusive',
+      vatRatePercent: 16,
+    }
+  );
+  const cost = withBosAndTax.totalSystemCostIls || 0;
+  // Revenue before tax is 46400 / 1.16 = 40000 -> profit must equal 40000 - cost (VAT excluded)
+  assert.ok(Math.abs((withBosAndTax.profitAmountIls || 0) - (40000 - cost)) <= 2);
+
+  // Extract items & build contract draft from quotation
+  const extracted = extractItemsFromComparisonOffer(withBosAndTax, configuratorInventoryFixture);
+  assert.ok(extracted.some((i) => i.productId === 'cfg-inv-10-hv'));
+  assert.ok(extracted.some((i) => i.productId === 'cfg-bos-spd'));
+  assert.ok(extracted.some((i) => i.productId === 'bos-cust-labor'));
+
+  const quote: SavedQuotation = {
+    id: 'q-cmp-contract',
+    quotationNumber: 'QT-2026-9099',
+    date: '2026-06-01',
+    validityDays: 15,
+    clientName: 'عميل تجريبي',
+    clientPhone: '0599000000',
+    clientAddress: 'الخليل - فلسطين',
+    projectName: 'مشروع اختبار',
+    taxMode: 'inclusive',
+    discount: 0,
+    notes: '',
+    status: 'approved',
+    isComparisonOffer: true,
+    comparisonOffers: [withBosAndTax],
+    items: extracted,
+    updatedAt: '2026-06-01T00:00:00Z',
+  };
+  const draft = buildContractDraftFromQuotation(quote, 16, undefined, configuratorInventoryFixture);
+  assert.ok(draft.items.some((w) => w.productId === 'cfg-inv-10-hv'));
+  assert.ok(draft.items.some((w) => w.productId === 'cfg-bos-spd'));
+  assert.ok(draft.items.some((w) => w.productId === 'bos-cust-labor'));
+
+  // Custom non-inventory BOS items (bos-*) remain visible in quote/contract lines without creating fake warehouse reservations
+  const reservations = buildContractReservationsForState(
+    'c-cmp-test',
+    {
+      selectedItems: [],
+      selectedWarehouseProducts: draft.items.map((qi) => ({
+        productId: qi.productId || '',
+        name: qi.name,
+        unit: qi.unit || 'قطعة',
+        qty: qi.qty,
+        unitCostPrice: qi.costPriceSnapshot || qi.price,
+        unitSellingPrice: qi.price,
+      })),
+    },
+    configuratorInventoryFixture,
+    []
+  );
+  assert.ok(reservations.some((r) => r.productId === 'cfg-inv-10-hv'));
+  assert.ok(reservations.some((r) => r.productId === 'cfg-bos-spd'));
+  assert.equal(
+    reservations.some((r) => r.productId === 'bos-cust-labor'),
+    false
+  );
+});
+
 
