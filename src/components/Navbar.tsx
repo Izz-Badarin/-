@@ -49,7 +49,7 @@ export interface ThemeOption {
 }
 
 export const THEME_OPTIONS: ThemeOption[] = [
-  { id: 'light', label: 'الوضع النهاري الفاتح (الافتراضي)', dotColor: '#ffffff' },
+  { id: 'light', label: 'الأزرق الملكي النهاري (الافتراضي)', dotColor: '#2457C5' },
   { id: 'rawafid', label: 'أزرق الروافد الداكن', dotColor: '#f37021' },
   { id: 'slate', label: 'رمادي داكن وذهبي', dotColor: '#f59e0b' },
   { id: 'emerald', label: 'أخضر واحة الطاقة', dotColor: '#10b981' },

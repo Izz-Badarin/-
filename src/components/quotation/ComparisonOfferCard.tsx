@@ -15,9 +15,11 @@ import {
 import {
   ComparisonBatteryEntry,
   ComparisonExtraItem,
+  PricingMethod,
   Product,
   QuotationComparisonOffer,
 } from '../../types';
+import { PRICING_RULE_SOURCE_LABELS } from '../../services/pricingEngine';
 import {
   BMS_SELL_PRICE_ILS,
   normalizeOfferBatteries,
@@ -441,7 +443,7 @@ export const ComparisonOfferCard: React.FC<ComparisonOfferCardProps> = ({
                       (computed.profitAmountIls || 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'
                     }`}
                   >
-                    الربح: {formatMoney(computed.profitAmountIls || 0)} ({computed.profitPercentage ?? 0}%)
+                    الربح: {formatMoney(computed.profitAmountIls || 0)} (هامش {computed.profitPercentage ?? 0}% · إضافة {computed.markupPercentage ?? 0}%)
                   </span>
                 </>
               ) : (
@@ -449,9 +451,14 @@ export const ComparisonOfferCard: React.FC<ComparisonOfferCardProps> = ({
                   الإنتاج: ≈ {computed.expectedMonthlyKwh.toLocaleString('en-US')} kWh/شهر
                 </span>
               )}
+              {computed.sellingPricePerKwIls ? (
+                <span className="text-sky-300">
+                  {formatMoney(computed.sellingPricePerKwIls)}/kWp
+                </span>
+              ) : null}
               {batMeta.totalKwh > 0 && (
                 <span className="text-cyan-300">
-                  {formatMoney(computed.pricePerKwhIls || 0)} / kWh
+                  {formatMoney(computed.batterySellingPricePerKwhIls || computed.pricePerKwhIls || 0)}/kWh
                 </span>
               )}
             </div>
@@ -1111,10 +1118,84 @@ export const ComparisonOfferCard: React.FC<ComparisonOfferCardProps> = ({
               <div>
                 <label className="block text-[10px] text-cyan-300 mb-1">10. السعر لكل kWh</label>
                 <div className="bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 font-mono font-bold text-cyan-300">
-                  {batMeta.totalKwh > 0 ? formatMoney(computed.pricePerKwhIls || 0) : '—'}
+                  {batMeta.totalKwh > 0
+                    ? formatMoney(computed.batterySellingPricePerKwhIls || computed.pricePerKwhIls || 0)
+                    : '—'}
                 </div>
               </div>
             </div>
+
+            {canViewFinancials && (
+              <div className="bg-slate-950/90 border border-[#2457C5]/35 rounded-xl p-2.5 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <span className="font-bold text-sky-300">
+                    تسعير الخيار حسب القاعدة ({PRICING_RULE_SOURCE_LABELS[computed.appliedPricingRuleSource || 'company_default']?.ar})
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <select
+                      value={computed.pricingMethod || 'margin'}
+                      onChange={(e) =>
+                        commitPatch(
+                          {},
+                          {
+                            editedField: 'pricingRule',
+                            pricingMethod: e.target.value as PricingMethod,
+                            targetProfitPercent: computed.targetProfitPercent ?? 20,
+                          }
+                        )
+                      }
+                      className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-white text-[10px]"
+                    >
+                      <option value="margin">Margin (هامش الربح)</option>
+                      <option value="markup">Markup (إضافة على التكلفة)</option>
+                    </select>
+                    <input
+                      type="number"
+                      min={0}
+                      max={95}
+                      step="0.5"
+                      value={computed.targetProfitPercent ?? 20}
+                      onChange={(e) =>
+                        commitPatch(
+                          {},
+                          {
+                            editedField: 'pricingRule',
+                            pricingMethod: computed.pricingMethod || 'margin',
+                            targetProfitPercent: Math.max(0, Number(e.target.value) || 0),
+                          }
+                        )
+                      }
+                      className="w-16 bg-slate-900 border border-slate-700 rounded-lg px-1.5 py-1 text-amber-300 font-mono text-center text-[10px]"
+                    />
+                    <span className="text-[10px] text-slate-400">%</span>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-[10px] font-mono tabular-nums">
+                  <div className="bg-slate-900 border border-slate-800 rounded-lg px-2 py-1">
+                    <span className="text-slate-400 font-sans block">تكلفة/kWp</span>
+                    <strong className="text-slate-200">{formatMoney(computed.costPerKwIls || 0)}</strong>
+                  </div>
+                  <div className="bg-slate-900 border border-slate-800 rounded-lg px-2 py-1">
+                    <span className="text-slate-400 font-sans block">سعر بيع/kWp</span>
+                    <strong className="text-sky-300">{formatMoney(computed.sellingPricePerKwIls || 0)}</strong>
+                  </div>
+                  <div className="bg-slate-900 border border-slate-800 rounded-lg px-2 py-1">
+                    <span className="text-slate-400 font-sans block">تكلفة بطارية/kWh</span>
+                    <strong className="text-slate-200">{formatMoney(computed.batteryCostPerKwhIls || 0)}</strong>
+                  </div>
+                  <div className="bg-slate-900 border border-slate-800 rounded-lg px-2 py-1">
+                    <span className="text-slate-400 font-sans block">الحد الأدنى للبيع</span>
+                    <strong className="text-amber-300">{formatMoney(computed.minSellingPriceIls || 0)}</strong>
+                  </div>
+                  <div className="bg-slate-900 border border-slate-800 rounded-lg px-2 py-1">
+                    <span className="text-slate-400 font-sans block">هامش / إضافة</span>
+                    <strong className="text-emerald-300">
+                      {computed.profitPercentage ?? 0}% / {computed.markupPercentage ?? 0}%
+                    </strong>
+                  </div>
+                </div>
+              </div>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
               <div>

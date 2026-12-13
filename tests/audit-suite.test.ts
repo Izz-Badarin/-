@@ -7,6 +7,7 @@ import {
   buildContractDraftFromQuotation,
   canConvertQuotationToContract,
   cloneSolarOffer,
+  computeComparisonOffersBaselineDeltas,
   computeGroupFinancials,
   computeItemLineFinancials,
   computeQuotationTotals,
@@ -22,6 +23,18 @@ import {
   summarizeQuotationSystem,
   sumQuotationExtraCharges,
 } from '../src/services/quotationWorkflow.js';
+import {
+  aggregateProfitabilityMetrics,
+  computeInstallationEstimate,
+  computeLandedCostBatchAllocation,
+  computeSellingPriceFromCost,
+  computeSevenStagePricing,
+  DEFAULT_INSTALLATION_CALC_RULES,
+  evaluateQuotationPricingCompliance,
+  generatePricingScenarioTable,
+  resolveEffectivePricingRule,
+} from '../src/services/pricingEngine.js';
+import { computeCustomerRoiReport } from '../src/services/roiEngine.js';
 import { initialProducts } from '../src/mockData.js';
 import {
   computeReservedQtyByProductId,
@@ -651,5 +664,300 @@ test('multi-battery configuration & cloneSolarOffer keep options isolated and re
   assert.equal(sysSummary.batteryCount, 3);
   assert.equal(sysSummary.totalBatteryKwh, 37);
   assert.equal(sysSummary.batteryLines?.length, 2);
+});
+
+test('pricingEngine distinguishes Margin vs Markup and excludes VAT from profit across 7 stages', () => {
+  assert.equal(computeSellingPriceFromCost(20000, 'margin', 20), 25000);
+  assert.equal(computeSellingPriceFromCost(20000, 'markup', 20), 24000);
+
+  const exclVat = computeSevenStagePricing({
+    actualCostIls: 20000,
+    method: 'margin',
+    targetPercent: 20,
+    discountIls: 1000,
+    taxMode: 'exclusive',
+    vatRatePercent: 16,
+  });
+  assert.equal(exclVat.actualCostIls, 20000);
+  assert.equal(exclVat.targetProfitIls, 5000);
+  assert.equal(exclVat.sellingBeforeDiscountIls, 25000);
+  assert.equal(exclVat.discountIls, 1000);
+  assert.equal(exclVat.sellingAfterDiscountIls, 24000);
+  assert.equal(exclVat.taxIls, 3840);
+  assert.equal(exclVat.finalCustomerAmountIls, 27840);
+  // VAT (3840) must NOT inflate company profit (24000 - 20000 = 4000)
+  assert.equal(exclVat.actualProfitIls, 4000);
+
+  const scenarios = generatePricingScenarioTable({
+    actualCostIls: 10000,
+    method: 'markup',
+    percentages: [15, 20, 25, 30],
+    taxMode: 'none',
+    vatRatePercent: 16,
+  });
+  assert.equal(scenarios.length, 4);
+  assert.equal(scenarios[1].sellingBeforeDiscountIls, 12000);
+});
+
+test('resolveEffectivePricingRule obeys strict 6-level hierarchy', () => {
+  const manual = resolveEffectivePricingRule({
+    manualOverride: { method: 'markup', percent: 33 },
+    projectRule: { method: 'margin', percent: 26 },
+    customerCustomRule: { method: 'margin', percent: 22 },
+    productRule: { method: 'margin', percent: 18 },
+    category: 'panels',
+  });
+  assert.equal(manual.source, 'manual_override');
+  assert.equal(manual.percent, 33);
+
+  const project = resolveEffectivePricingRule({
+    projectRule: { method: 'margin', percent: 26 },
+    customerTier: 'wholesale',
+    productRule: { method: 'margin', percent: 18 },
+    category: 'panels',
+  });
+  assert.equal(project.source, 'project_rule');
+  assert.equal(project.percent, 26);
+
+  const customer = resolveEffectivePricingRule({
+    customerTier: 'contractor',
+    productRule: { method: 'margin', percent: 18 },
+    category: 'panels',
+  });
+  assert.equal(customer.source, 'customer_rule');
+
+  const product = resolveEffectivePricingRule({
+    productRule: { method: 'markup', percent: 28 },
+    category: 'panels',
+  });
+  assert.equal(product.source, 'product_rule');
+  assert.equal(product.percent, 28);
+
+  const category = resolveEffectivePricingRule({ category: 'inverters' });
+  assert.equal(category.source, 'category_rule');
+
+  const fallback = resolveEffectivePricingRule({});
+  assert.equal(fallback.source, 'company_default');
+});
+
+test('computeLandedCostBatchAllocation reconciles total landed cost across all allocation modes without double counting', () => {
+  const lines = [
+    { id: 'l1', name: 'Panel 620W', quantity: 20, supplierUnitPrice: 100, weightKg: 32, manualExpenseShareIls: 1500 },
+    { id: 'l2', name: 'Inverter 12kW', quantity: 2, supplierUnitPrice: 1500, weightKg: 45, manualExpenseShareIls: 500 },
+  ];
+  const expenses = {
+    internationalShipping: 1000,
+    customsClearance: 600,
+    localTransport: 200,
+    insurance: 100,
+    importHandling: 100,
+    otherExpense: 0,
+  };
+
+  for (const method of ['value', 'quantity', 'weight', 'manual'] as const) {
+    const batch = computeLandedCostBatchAllocation({
+      lines,
+      expenses,
+      allocationMethod: method,
+      purchaseCurrency: 'USD',
+      exchangeRateToIls: 3.65,
+    });
+    // (20*100 + 2*1500) * 3.65 = 5000 * 3.65 = 18250 supplier purchase; 2000 import expenses => 20250 total
+    assert.equal(batch.totalSupplierPurchaseIls, 18250);
+    assert.equal(batch.totalImportExpensesIls, 2000);
+    assert.equal(batch.totalLandedBatchCostIls, 20250);
+    const sumAllocatedExp = batch.lines.reduce((s, l) => s + l.allocatedImportExpenseTotalIls, 0);
+    assert.equal(Math.round(sumAllocatedExp * 100) / 100, 2000);
+  }
+});
+
+test('pricing compliance & approval guard block conversion until approved by management', () => {
+  const compliance = evaluateQuotationPricingCompliance({
+    actualCostIls: 20000,
+    sellingBeforeDiscountIls: 25000,
+    discountIls: 5000,
+    sellingAfterDiscountBeforeTaxIls: 20000,
+    actorRole: 'editor',
+  });
+  assert.equal(compliance.isCompliant, false);
+  assert.equal(compliance.requiresApproval, true);
+  assert.ok(compliance.violations.some((v) => v.code === 'below_min_margin'));
+  assert.ok(compliance.violations.some((v) => v.code === 'discount_exceeds_limit'));
+
+  const awaitingQuote: SavedQuotation = {
+    id: 'q-wait',
+    quotationNumber: 'RW-QT-2026-3001',
+    date: '2026-05-10',
+    validityDays: 30,
+    clientName: 'عميل اختبار',
+    clientPhone: '0599000111',
+    clientAddress: 'الخليل',
+    projectName: 'نظام 10kW',
+    taxMode: 'none',
+    discount: 5000,
+    notes: '',
+    status: 'awaiting_approval',
+    approvalStatus: 'pending_approval',
+    pricingCompliance: compliance,
+    lockedExchangeRate: 3.65,
+    items: [{ productId: 'p1', name: 'System', qty: 1, price: 25000 }],
+    updatedAt: '2026-05-10T10:00:00Z',
+  };
+  assert.equal(canConvertQuotationToContract(awaitingQuote, [], '2026-05-15').allowed, false);
+
+  const approvedOverrideQuote: SavedQuotation = {
+    ...awaitingQuote,
+    status: 'approved',
+    approvalStatus: 'approved',
+  };
+  assert.equal(canConvertQuotationToContract(approvedOverrideQuote, [], '2026-05-15').allowed, true);
+  assert.equal(approvedOverrideQuote.lockedExchangeRate, 3.65);
+});
+
+test('comparison offers compute unit metrics & baseline cost deltas and installation calculator works', () => {
+  const p10 = READY_CAPACITY_PRESETS.find((p) => p.kw === 10)!;
+  const p16 = READY_CAPACITY_PRESETS.find((p) => p.kw === 16)!;
+  const o1 = recalculateSolarOption({ ...createOfferFromPreset(p10, 1, initialProducts), isRecommended: true }, initialProducts);
+  const o2 = recalculateSolarOption(createOfferFromPreset(p16, 2, initialProducts), initialProducts);
+
+  assert.ok((o1.sellingPricePerKwIls || 0) > 0);
+  assert.ok((o1.batterySellingPricePerKwhIls || 0) > 0);
+
+  const compared = computeComparisonOffersBaselineDeltas([o1, o2]);
+  assert.equal(compared[0].costDeltaVsBaselineIls, 0);
+  assert.ok((compared[1].costDeltaVsBaselineIls || 0) !== 0);
+
+  const installEst = computeInstallationEstimate(DEFAULT_INSTALLATION_CALC_RULES, {
+    inverterKw: 10,
+    panelCount: 16,
+    batteryCount: 2,
+    mountingType: 'roof',
+    complexity: 'standard',
+    cableLengthMeters: 50,
+    transportDistanceKm: 40,
+  });
+  assert.equal(installEst.cablesCostIls, 900);
+  assert.equal(installEst.transportCostIls, 160);
+  assert.ok(installEst.installationLaborTotalIls > 0);
+});
+
+test('aggregateProfitabilityMetrics separates Estimated, Expected, Contracted, and Realized profit', () => {
+  const quotes: SavedQuotation[] = [
+    {
+      id: 'q-est',
+      quotationNumber: 'RW-QT-2026-4001',
+      date: '2026-05-01',
+      validityDays: 30,
+      clientName: 'عميل 1',
+      clientPhone: '05991',
+      clientAddress: 'الخليل',
+      projectName: 'عرض مسودة',
+      taxMode: 'none',
+      discount: 0,
+      notes: '',
+      status: 'draft',
+      items: [{ productId: 'p1', name: 'Sys', qty: 1, price: 10000, costPriceSnapshot: 8000 }],
+      updatedAt: '2026-05-01T10:00:00Z',
+    },
+    {
+      id: 'q-exp',
+      quotationNumber: 'RW-QT-2026-4002',
+      date: '2026-05-02',
+      validityDays: 30,
+      clientName: 'عميل 2',
+      clientPhone: '05992',
+      clientAddress: 'رام الله',
+      projectName: 'عرض معتمد',
+      taxMode: 'none',
+      discount: 0,
+      notes: '',
+      status: 'approved',
+      items: [{ productId: 'p2', name: 'Sys', qty: 1, price: 20000, costPriceSnapshot: 15000 }],
+      updatedAt: '2026-05-02T10:00:00Z',
+    },
+  ];
+  const contracts = [
+    {
+      id: 'ct-1',
+      updatedAt: '2026-05-03T10:00:00Z',
+      state: {
+        contractNumber: 'RW-2026-4003',
+        contractDate: '2026-05-03',
+        clientName: 'عميل 3',
+        contractTotal: 30000,
+        taxMode: 'none',
+        contractStatus: 'active',
+        smartPricingSnapshot: { totalCost: 22000, finalPrice: 30000 },
+      },
+    },
+  ] as unknown as SavedContract[];
+  const invoices = [
+    {
+      id: 'inv-1',
+      invoiceNumber: 'INV-4004',
+      clientName: 'عميل 4',
+      issueDate: '2026-05-04',
+      subTotal: 10000,
+      taxAmount: 1600,
+      totalAmount: 11600,
+      status: 'paid',
+      contractId: 'ct-1',
+    },
+  ];
+
+  const agg = aggregateProfitabilityMetrics({
+    quotations: quotes,
+    savedContracts: contracts,
+    invoices: invoices as any,
+    dailySales: [],
+    products: initialProducts,
+    filters: { datePreset: 'all' },
+  });
+
+  assert.equal(agg.estimatedDraftProfitIls, 2000);
+  assert.equal(agg.expectedApprovedProfitIls, 5000);
+  assert.equal(agg.contractedProfitIls, 8000);
+  assert.ok(agg.realizedProfitIls > 0);
+});
+
+test('computeCustomerRoiReport validates required inputs and avoids double counting solar + battery savings', () => {
+  const blocked = computeCustomerRoiReport({
+    monthlyConsumptionKwh: 0,
+    electricityTariffIls: 0.75,
+    systemKwp: 10,
+    regionPeakSunHours: 5.4,
+    systemLossPercent: 14,
+    selfConsumptionPercent: 55,
+    exportTariffIls: 0.35,
+    systemPriceIls: 35000,
+    annualOmCostIls: 300,
+    annualDegradationPercent: 0.5,
+    batteryTotalKwh: 15,
+    analysisYears: 15,
+  });
+  assert.equal(blocked.isValid, false);
+  assert.ok(blocked.missingFields.some((f) => f.key === 'monthlyConsumptionKwh'));
+
+  const valid = computeCustomerRoiReport({
+    monthlyConsumptionKwh: 900,
+    electricityTariffIls: 0.75,
+    systemKwp: 10,
+    regionPeakSunHours: 5.4,
+    systemLossPercent: 14,
+    selfConsumptionPercent: 55,
+    exportTariffIls: 0.35,
+    systemPriceIls: 35000,
+    annualOmCostIls: 300,
+    annualDegradationPercent: 0.5,
+    batteryTotalKwh: 15,
+    analysisYears: 15,
+  });
+  assert.equal(valid.isValid, true);
+  // Direct + Battery Shifted + Exported must reconcile to Year 1 Annual Generation (zero double counting)
+  const allocatedSum =
+    valid.directSelfConsumedKwh + valid.batteryShiftedKwh + valid.exportedSurplusKwh;
+  assert.ok(Math.abs(allocatedSum - valid.estimatedAnnualGenerationKwh) < 1);
+  assert.ok(valid.directSelfConsumedKwh + valid.batteryShiftedKwh <= valid.annualConsumptionKwh + 0.1);
+  assert.ok(valid.simplePaybackYears > 0);
 });
 

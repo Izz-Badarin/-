@@ -161,12 +161,52 @@ export function buildSecurityOrUserAuditLog(params: {
   };
 }
 
+export function buildQuotationPricingAuditLog(params: {
+  quotationId: string;
+  quotationNumber: string;
+  operationType: 'pricing_override' | 'approval_requested' | 'approval_granted' | 'approval_rejected';
+  fieldChanged?: string;
+  oldValue?: string;
+  newValue?: string;
+  oldProfitPercentage?: number;
+  newProfitPercentage?: number;
+  oldSalePrice?: number;
+  newSalePrice?: number;
+  reason: string;
+  actor: AuditActorContext;
+}): AuditLogRecord {
+  return {
+    id: makeAuditId('qpr'),
+    entityType: 'quotation',
+    entityId: params.quotationId,
+    entityName: params.quotationNumber,
+    operationType: params.operationType,
+    fieldChanged: params.fieldChanged || 'pricingCompliance',
+    oldValue: params.oldValue,
+    newValue: params.newValue,
+    oldProfitPercentage: params.oldProfitPercentage,
+    newProfitPercentage: params.newProfitPercentage,
+    oldSalePrice: params.oldSalePrice,
+    newSalePrice: params.newSalePrice,
+    reason: params.reason.trim() || 'إجراء رقابة تسعير',
+    performedBy: params.actor.email,
+    performedByName: params.actor.displayName || params.actor.email,
+    performedByRole: params.actor.role || 'admin',
+    timestampIso: new Date().toISOString(),
+    status: 'success',
+  };
+}
+
 export const AUDIT_OPERATION_LABELS: Record<AuditLogRecord['operationType'], string> = {
   create: 'إضافة سجل',
   update: 'تحديث بيانات',
   delete: 'حذف سجل',
   archive: 'أرشفة / تغيير حالة',
   price_change: 'تعديل السعر والربح',
+  pricing_override: 'استثناء / تعديل تسعير عرض',
+  approval_requested: 'طلب اعتماد استثناء سعر',
+  approval_granted: 'موافقة الإدارة على التسعير',
+  approval_rejected: 'رفض استثناء التسعير',
   stock_added: 'إضافة مخزون',
   stock_deducted: 'خصم مخزون',
   stock_reserved: 'حجز مخزون',
@@ -183,6 +223,7 @@ export const AUDIT_ENTITY_LABELS: Record<AuditLogRecord['entityType'], string> =
   inventory: 'المخزون',
   supplier: 'الموردون',
   product: 'المنتجات',
+  quotation: 'عروض الأسعار',
   user: 'المستخدمون',
   security: 'الأمان والرقابة',
 };

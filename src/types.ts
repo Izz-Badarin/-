@@ -7,6 +7,138 @@ export interface CompanyManager {
   phone: string;
 }
 
+export type PricingMethod = 'margin' | 'markup';
+
+export type CustomerPricingTier =
+  | 'retail'
+  | 'contractor'
+  | 'wholesale'
+  | 'large_project'
+  | 'repeat';
+
+export type PricingRuleSource =
+  | 'manual_override'
+  | 'project_rule'
+  | 'customer_rule'
+  | 'product_rule'
+  | 'category_rule'
+  | 'company_default';
+
+export type PricingCategoryKey =
+  | 'panels'
+  | 'inverters'
+  | 'batteries'
+  | 'breakers'
+  | 'cables'
+  | 'mounting'
+  | 'installation'
+  | 'labor'
+  | 'accessories'
+  | 'packages'
+  | 'wind';
+
+export type LandedCostAllocationMethod = 'value' | 'quantity' | 'weight' | 'manual';
+
+export interface LandedCostBreakdown {
+  supplierPurchasePrice: number;
+  purchaseCurrency: ContractCurrencyCode;
+  exchangeRateAtPurchase: number;
+  internationalShipping: number;
+  customsClearance: number;
+  localTransport: number;
+  insurance: number;
+  importHandling: number;
+  otherExpense: number;
+  allocationMethod: LandedCostAllocationMethod;
+  allocatedLandedCostPerUnit: number;
+  effectiveLandedCostIls: number;
+  calculatedAtIso: string;
+}
+
+export interface CategoryPricingRule {
+  method?: PricingMethod;
+  percent: number;
+  minMarginPercent?: number;
+}
+
+export interface RolePricingPermissionConfig {
+  canViewCostsAndProfit: boolean;
+  canChangePricingMethod: boolean;
+  canOverrideMinPrice: boolean;
+  canApproveExceptions: boolean;
+  maxDiscountPercent: number;
+  maxManualReductionPercent: number;
+}
+
+export interface InstallationCalcRules {
+  baseSetupCostIls: number;
+  costPerKwIls: number;
+  costPerPanelIls: number;
+  costPerBatteryIls: number;
+  roofMultiplier: number;
+  groundMultiplier: number;
+  highComplexityMultiplier: number;
+  cableCostPerMeterIls: number;
+  transportCostPerKmIls: number;
+}
+
+export interface CompanyPricingSettings {
+  defaultMethod: PricingMethod;
+  defaultMarginPercent: number;
+  defaultMarkupPercent: number;
+  minAllowedMarginPercent: number;
+  categoryRules: Partial<Record<PricingCategoryKey, CategoryPricingRule>>;
+  customerTierDiscounts: Record<CustomerPricingTier, number>;
+  rolePermissions: Partial<Record<UserRole, RolePricingPermissionConfig>>;
+  installationRules: InstallationCalcRules;
+}
+
+export type QuotationApprovalStatus =
+  | 'none'
+  | 'pending_approval'
+  | 'approved'
+  | 'rejected';
+
+export interface PricingComplianceViolation {
+  code:
+    | 'below_min_selling_price'
+    | 'below_min_margin'
+    | 'discount_exceeds_limit'
+    | 'unauthorized_reduction';
+  messageAr: string;
+  messageEn: string;
+  expectedMin?: number;
+  actualValue?: number;
+}
+
+export interface PricingComplianceEvaluation {
+  isCompliant: boolean;
+  requiresApproval: boolean;
+  violations: PricingComplianceViolation[];
+  minSellingPriceIls: number;
+  currentSellingBeforeTaxIls: number;
+  actualMarginPercent: number;
+  discountPercent: number;
+}
+
+export interface CustomerRoiAssumptions {
+  monthlyConsumptionKwh: number;
+  electricityTariffIls: number;
+  monthlyBillIls: number;
+  systemKwp: number;
+  regionPeakSunHours: number;
+  systemLossPercent: number;
+  selfConsumptionPercent: number;
+  exportTariffIls: number;
+  systemPriceIls: number;
+  annualOmCostIls: number;
+  annualDegradationPercent: number;
+  batteryTotalKwh: number;
+  batteryUsableFraction?: number;
+  analysisYears: number;
+  regionLabel?: string;
+}
+
 export interface AppSettings {
   companyNameAr: string;
   companyNameEn: string;
@@ -36,6 +168,9 @@ export interface AppSettings {
   readAlertIds?: string[];
   dismissedAlertIds?: string[];
   publicSiteConfig?: PublicSiteConfig;
+  pricingConfig?: CompanyPricingSettings;
+  pricingPermissions?: Partial<Record<UserRole, RolePricingPermissionConfig>>;
+  installationCalcRules?: InstallationCalcRules;
 }
 
 export interface Currency {
@@ -85,6 +220,8 @@ export interface Client {
   address: string;
   balance: number;
   clientType: 'residential' | 'commercial' | 'industrial';
+  pricingTier?: CustomerPricingTier;
+  customDiscountPercent?: number;
   taxNumber?: string;
   notes?: string;
   attachments?: Array<{ id: string; title: string; url: string; uploadedAt: string }>;
@@ -285,6 +422,7 @@ export type QuotationTemplateType = 'compact' | 'professional' | 'executive';
 export type QuotationStatus =
   | 'draft'
   | 'pending'
+  | 'awaiting_approval'
   | 'sent'
   | 'negotiation'
   | 'accepted'
@@ -424,6 +562,16 @@ export interface QuotationComparisonOffer {
   totalSystemCostIls?: number;
   profitAmountIls?: number;
   profitPercentage?: number;
+  markupPercentage?: number;
+  pricingMethod?: PricingMethod;
+  targetProfitPercent?: number;
+  appliedPricingRuleSource?: PricingRuleSource;
+  sellingPricePerKwIls?: number;
+  costPerKwIls?: number;
+  batterySellingPricePerKwhIls?: number;
+  batteryCostPerKwhIls?: number;
+  minSellingPriceIls?: number;
+  costDeltaVsBaselineIls?: number;
   pricePerKwhIls?: number;
   warrantySummary: string;
   keySpecsSummary?: string;
@@ -536,6 +684,21 @@ export interface SavedQuotation {
   showItemPrices?: boolean;
   isComparisonOffer?: boolean;
   comparisonOffers?: QuotationComparisonOffer[];
+  pricingMethod?: PricingMethod;
+  targetProfitPercent?: number;
+  appliedPricingRuleSource?: PricingRuleSource;
+  customerPricingTier?: CustomerPricingTier;
+  projectRulePercent?: number;
+  projectRuleMethod?: PricingMethod;
+  approvalStatus?: QuotationApprovalStatus;
+  approvalRequestedBy?: string;
+  approvalRequestedAt?: string;
+  approvalReason?: string;
+  rejectionReason?: string;
+  lockedExchangeRate?: number;
+  pricingCompliance?: PricingComplianceEvaluation;
+  roiAssumptions?: CustomerRoiAssumptions;
+  salesRep?: string;
   createdBy?: string;
   createdAt?: string;
   updatedAt: string;
@@ -597,7 +760,15 @@ export interface Product {
   sellingPrice: number;
   wholesalePrice?: number;
   minSellingPrice?: number;
+  recommendedSellingPrice?: number;
+  standardSellingPrice?: number;
   defaultDiscountPercent?: number;
+  costCurrency?: ContractCurrencyCode;
+  exchangeRateAtPurchase?: number;
+  supplierPurchasePrice?: number;
+  landedCostBreakdown?: LandedCostBreakdown;
+  pricingRuleMethod?: PricingMethod;
+  pricingRulePercent?: number;
   stockQty: number;
   minLimit: number;
   unit: string;
@@ -1566,6 +1737,7 @@ export type AuditEntityType =
   | 'price'
   | 'inventory'
   | 'supplier'
+  | 'quotation'
   | 'user'
   | 'security';
 
@@ -1575,6 +1747,10 @@ export type AuditOperationType =
   | 'delete'
   | 'archive'
   | 'price_change'
+  | 'pricing_override'
+  | 'approval_requested'
+  | 'approval_granted'
+  | 'approval_rejected'
   | 'stock_added'
   | 'stock_deducted'
   | 'stock_reserved'

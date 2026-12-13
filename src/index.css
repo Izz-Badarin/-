@@ -59,25 +59,29 @@
    MULTI-THEME SYSTEM (Light Mode Default + Full Palette Switching)
    ========================================================= */
 :root,
-[data-theme="light"] {
-  --t-bg: #f3f5f8;
-  --t-bg-grad: linear-gradient(135deg, #f3f5f8 0%, #f8fafc 55%, #eceff4 100%);
+[data-theme="light"],
+[data-theme="royal_blue"] {
+  --t-bg: #f6f9fe;
+  --t-bg-grad: linear-gradient(135deg, #f6f9fe 0%, #ffffff 55%, #eaf1ff 100%);
   --t-surface: #ffffff;
   --t-surface-90: rgba(255, 255, 255, 0.98);
-  --t-surface-deep: #f7f9fc;
-  --t-surface-deep-soft: rgba(244, 246, 249, 0.96);
-  --t-surface-hover: #eaeff5;
-  --t-border: #cbd5e1;
-  --t-border-subtle: #dbe3ee;
-  --t-accent: #f37021;
-  --t-accent-strong: #d95d14;
-  --t-accent-text: #06294e;
-  --t-accent-soft: rgba(6, 41, 78, 0.09);
-  --t-accent-border: rgba(6, 41, 78, 0.25);
+  --t-surface-deep: #f1f5fb;
+  --t-surface-deep-soft: rgba(241, 245, 251, 0.96);
+  --t-surface-hover: #eaf1ff;
+  --t-border: #dce4f2;
+  --t-border-subtle: #e5ecf7;
+  --t-accent: #2457c5;
+  --t-accent-strong: #1d46a3;
+  --t-accent-text: #1d46a3;
+  --t-accent-soft: #eaf1ff;
+  --t-accent-border: rgba(36, 87, 197, 0.3);
   --t-on-accent: #ffffff;
-  --t-text: #0b1c33;
-  --t-text-secondary: #1e293b;
-  --t-text-muted: #475569;
+  --t-text: #172b4d;
+  --t-text-secondary: #334155;
+  --t-text-muted: #64748b;
+  --t-success: #16a34a;
+  --t-warning: #d97706;
+  --t-error: #dc2626;
 }
 
 [data-theme="slate"] {
@@ -197,7 +201,7 @@
 
 .theme-navbar {
   background-color: var(--t-surface) !important;
-  border-color: var(--t-accent-border) !important;
+  border-color: var(--t-border) !important;
   color: var(--t-text) !important;
 }
 
@@ -207,12 +211,12 @@
 }
 
 .theme-nav-active {
-  background: linear-gradient(to left, #06294e, #0c3b6e) !important;
+  background: linear-gradient(to left, #2457c5, #1d46a3) !important;
   color: #ffffff !important;
-  box-shadow: 0 6px 16px -4px rgba(6, 41, 78, 0.28) !important;
+  box-shadow: 0 6px 16px -4px rgba(36, 87, 197, 0.32) !important;
 }
 
-[data-theme]:not([data-theme="light"]) .theme-nav-active {
+[data-theme]:not([data-theme="light"]):not([data-theme="royal_blue"]) .theme-nav-active {
   background: linear-gradient(to left, var(--t-accent), var(--t-accent-strong)) !important;
   color: var(--t-on-accent) !important;
   box-shadow: 0 6px 16px -4px var(--t-accent-border) !important;
@@ -222,7 +226,7 @@
   color: #ffffff !important;
 }
 
-[data-theme]:not([data-theme="light"]) .theme-nav-active .theme-nav-active-icon {
+[data-theme]:not([data-theme="light"]):not([data-theme="royal_blue"]) .theme-nav-active .theme-nav-active-icon {
   color: var(--t-on-accent) !important;
 }
 
@@ -278,21 +282,31 @@
   border-color: var(--t-border) !important;
 }
 
-/* Propagate Accent Colors (Amber -> Theme Accent) */
+/* Propagate Accent Colors (Amber -> Theme Accent, Royal Blue in Default) */
 [data-theme]:not([data-theme="slate"]) .theme-shell :is(
+  .text-amber-500,
   .text-amber-400,
-  .text-amber-300
-):not(.contract-a4-page):not(.contract-a4-page *):not(.official-a4-page):not(.official-a4-page *):not(.invoice-a4-page):not(.invoice-a4-page *) {
+  .text-amber-300,
+  .text-amber-200
+):not(.contract-a4-page):not(.contract-a4-page *):not(.official-a4-page):not(.official-a4-page *):not(.invoice-a4-page):not(.invoice-a4-page *):not([data-semantic-tone="warning"]) {
   color: var(--t-accent-text) !important;
 }
 
 [data-theme]:not([data-theme="slate"]) .theme-shell :is(
   .bg-amber-500,
+  .bg-amber-600,
   .from-amber-500
-):not(.contract-a4-page):not(.contract-a4-page *):not(.official-a4-page):not(.official-a4-page *):not(.invoice-a4-page):not(.invoice-a4-page *) {
+):not(.contract-a4-page):not(.contract-a4-page *):not(.official-a4-page):not(.official-a4-page *):not(.invoice-a4-page):not(.invoice-a4-page *):not([data-semantic-tone="warning"]) {
   --tw-gradient-from: var(--t-accent) var(--tw-gradient-from-position) !important;
   background-color: var(--t-accent) !important;
   color: var(--t-on-accent) !important;
+}
+
+[data-theme]:not([data-theme="slate"]) .theme-shell :is(
+  .bg-amber-500,
+  .bg-amber-600
+):hover:not(.contract-a4-page):not(.contract-a4-page *):not(.official-a4-page):not(.official-a4-page *):not(.invoice-a4-page):not(.invoice-a4-page *):not([data-semantic-tone="warning"]) {
+  background-color: var(--t-accent-strong) !important;
 }
 
 [data-theme]:not([data-theme="slate"]) .theme-shell .to-amber-600:not(.contract-a4-page):not(.contract-a4-page *):not(.official-a4-page):not(.official-a4-page *):not(.invoice-a4-page):not(.invoice-a4-page *) {
@@ -301,50 +315,61 @@
 
 [data-theme]:not([data-theme="slate"]) .theme-shell :is(
   .bg-amber-500\/10,
-  .bg-amber-500\/20
-):not(.contract-a4-page):not(.contract-a4-page *):not(.official-a4-page):not(.official-a4-page *):not(.invoice-a4-page):not(.invoice-a4-page *) {
+  .bg-amber-500\/15,
+  .bg-amber-500\/20,
+  .bg-amber-500\/25
+):not(.contract-a4-page):not(.contract-a4-page *):not(.official-a4-page):not(.official-a4-page *):not(.invoice-a4-page):not(.invoice-a4-page *):not([data-semantic-tone="warning"]) {
   background-color: var(--t-accent-soft) !important;
 }
 
 [data-theme]:not([data-theme="slate"]) .theme-shell :is(
-  .border-amber-500\/30,
+  .border-amber-500,
+  .border-amber-400,
+  .border-amber-500\/50,
   .border-amber-500\/40,
+  .border-amber-500\/35,
+  .border-amber-500\/30,
+  .border-amber-500\/25,
   .border-amber-500\/20
-):not(.contract-a4-page):not(.contract-a4-page *):not(.official-a4-page):not(.official-a4-page *):not(.invoice-a4-page):not(.invoice-a4-page *) {
+):not(.contract-a4-page):not(.contract-a4-page *):not(.official-a4-page):not(.official-a4-page *):not(.invoice-a4-page):not(.invoice-a4-page *):not([data-semantic-tone="warning"]) {
   border-color: var(--t-accent-border) !important;
 }
 
-/* Light Theme High-Contrast Text Mapping */
-[data-theme="light"] .theme-shell :is(
+[data-theme]:not([data-theme="slate"]) .theme-shell .accent-amber-500 {
+  accent-color: var(--t-accent) !important;
+}
+
+/* Light Royal Blue High-Contrast Text & Input Mapping */
+:is([data-theme="light"], [data-theme="royal_blue"]) .theme-shell :is(
   .text-white,
   .text-slate-100
-):not(.contract-a4-page):not(.contract-a4-page *):not(.official-a4-page):not(.official-a4-page *):not(.invoice-a4-page):not(.invoice-a4-page *):not(.theme-nav-active):not(.bg-gradient-to-r):not(.bg-gradient-to-r *):not(.bg-gradient-to-l):not(.bg-gradient-to-l *):not([class*="bg-[#"]):not([class*="bg-[#"] *):not([class*="bg-teal-"]):not([class*="bg-teal-"] *):not([class*="bg-emerald-600"]):not([class*="bg-emerald-600"] *):not([class*="bg-emerald-700"]):not([class*="bg-emerald-700"] *):not([class*="bg-red-500"]):not([class*="bg-red-500"] *):not([class*="bg-red-600"]):not([class*="bg-red-600"] *):not([class*="bg-amber-500"]):not([class*="bg-amber-500"] *):not([class*="bg-amber-600"]):not([class*="bg-amber-600"] *):not([class*="bg-sky-600"]):not([class*="bg-sky-600"] *):not([class*="bg-blue-600"]):not([class*="bg-blue-600"] *):not([class*="bg-indigo-600"]):not([class*="bg-indigo-600"] *) {
+):not(.contract-a4-page):not(.contract-a4-page *):not(.official-a4-page):not(.official-a4-page *):not(.invoice-a4-page):not(.invoice-a4-page *):not(.theme-nav-active):not(.theme-nav-active *):not(.bg-gradient-to-r):not(.bg-gradient-to-r *):not(.bg-gradient-to-l):not(.bg-gradient-to-l *):not([class*="bg-[#"]):not([class*="bg-[#"] *):not([class*="bg-teal-"]):not([class*="bg-teal-"] *):not([class*="bg-emerald-600"]):not([class*="bg-emerald-600"] *):not([class*="bg-emerald-700"]):not([class*="bg-emerald-700"] *):not([class*="bg-red-500"]):not([class*="bg-red-500"] *):not([class*="bg-red-600"]):not([class*="bg-red-600"] *):not([class*="bg-rose-500"]):not([class*="bg-rose-500"] *):not([class*="bg-rose-600"]):not([class*="bg-rose-600"] *):not([class*="bg-amber-500"]):not([class*="bg-amber-500"] *):not([class*="bg-amber-600"]):not([class*="bg-amber-600"] *):not([class*="bg-sky-600"]):not([class*="bg-sky-600"] *):not([class*="bg-blue-600"]):not([class*="bg-blue-600"] *):not([class*="bg-blue-700"]):not([class*="bg-blue-700"] *):not([class*="bg-indigo-600"]):not([class*="bg-indigo-600"] *) {
   color: var(--t-text) !important;
 }
 
-[data-theme="light"] .theme-shell :is(
+:is([data-theme="light"], [data-theme="royal_blue"]) .theme-shell :is(
   .text-slate-300,
   .text-slate-200
-):not(.contract-a4-page):not(.contract-a4-page *):not(.official-a4-page):not(.official-a4-page *):not(.invoice-a4-page):not(.invoice-a4-page *):not(.bg-gradient-to-r *):not([class*="bg-[#"] *) {
+):not(.contract-a4-page):not(.contract-a4-page *):not(.official-a4-page):not(.official-a4-page *):not(.invoice-a4-page):not(.invoice-a4-page *):not(.bg-gradient-to-r *):not([class*="bg-[#"] *):not([class*="bg-blue-600"] *):not([class*="bg-blue-700"] *) {
   color: var(--t-text-secondary) !important;
 }
 
-[data-theme="light"] .theme-shell :is(
+:is([data-theme="light"], [data-theme="royal_blue"]) .theme-shell :is(
   .text-slate-400,
   .text-slate-500
 ):not(.contract-a4-page):not(.contract-a4-page *):not(.official-a4-page):not(.official-a4-page *):not(.invoice-a4-page):not(.invoice-a4-page *) {
   color: var(--t-text-muted) !important;
 }
 
-[data-theme="light"] .theme-shell :is(
+:is([data-theme="light"], [data-theme="royal_blue"]) .theme-shell :is(
   .text-emerald-200,
   .text-emerald-300,
   .text-emerald-400
 ):not(.contract-a4-page *):not(.official-a4-page *):not(.invoice-a4-page *):not([class*="bg-emerald-600"] *) {
-  color: #047857 !important;
+  color: #15803d !important;
 }
 
-[data-theme="light"] .theme-shell :is(
+:is([data-theme="light"], [data-theme="royal_blue"]) .theme-shell :is(
   .text-sky-200,
   .text-sky-300,
   .text-sky-400,
@@ -352,36 +377,42 @@
   .text-blue-300,
   .text-blue-400
 ):not(.contract-a4-page *):not(.official-a4-page *):not(.invoice-a4-page *) {
-  color: #0369a1 !important;
+  color: #2457c5 !important;
 }
 
-[data-theme="light"] .theme-shell :is(
+:is([data-theme="light"], [data-theme="royal_blue"]) .theme-shell :is(
   .text-red-200,
   .text-red-300,
-  .text-red-400
+  .text-red-400,
+  .text-rose-300,
+  .text-rose-400
 ):not(.contract-a4-page *):not(.official-a4-page *):not(.invoice-a4-page *):not([class*="bg-red-600"] *) {
-  color: #b91c1c !important;
+  color: #dc2626 !important;
 }
 
-[data-theme="light"] .theme-shell :is(input, select, textarea):not(.contract-a4-page *):not(.official-a4-page *):not(.invoice-a4-page *):not(.bg-white) {
-  color: #0b1c33 !important;
-  background-color: #f8fafc !important;
-  border-color: #cbd5e1 !important;
+:is([data-theme="light"], [data-theme="royal_blue"]) .theme-shell :is(input, select, textarea):not(.contract-a4-page *):not(.official-a4-page *):not(.invoice-a4-page *):not(.bg-white):not([type="checkbox"]):not([type="radio"]) {
+  color: #172b4d !important;
+  background-color: #ffffff !important;
+  border-color: #dce4f2 !important;
 }
 
-[data-theme="light"] .theme-shell :is(input, textarea)::placeholder {
+:is([data-theme="light"], [data-theme="royal_blue"]) .theme-shell :is(input, select, textarea):not(.contract-a4-page *):not(.official-a4-page *):not(.invoice-a4-page *):focus {
+  border-color: #2457c5 !important;
+}
+
+:is([data-theme="light"], [data-theme="royal_blue"]) .theme-shell :is(input, textarea)::placeholder {
   color: #64748b !important;
 }
 
-[data-theme="light"] .theme-shell .theme-sidebar button:not(.theme-nav-active),
-[data-theme="light"] .theme-shell .theme-navbar button:not(.theme-nav-active):not([class*="bg-amber-"]):not([class*="bg-emerald-"]):not([class*="bg-[#"]) {
-  color: #1e293b;
+:is([data-theme="light"], [data-theme="royal_blue"]) .theme-shell .theme-sidebar button:not(.theme-nav-active),
+:is([data-theme="light"], [data-theme="royal_blue"]) .theme-shell .theme-navbar button:not(.theme-nav-active):not([class*="bg-amber-"]):not([class*="bg-emerald-"]):not([class*="bg-blue-"]):not([class*="bg-[#"]) {
+  color: #172b4d;
 }
 
-[data-theme="light"] .theme-shell .from-slate-900 {
+:is([data-theme="light"], [data-theme="royal_blue"]) .theme-shell .from-slate-900 {
   --tw-gradient-from: #ffffff !important;
-  --tw-gradient-via: #f7f9fc !important;
-  --tw-gradient-to: #eef2f7 !important;
+  --tw-gradient-via: #f6f9fe !important;
+  --tw-gradient-to: #eaf1ff !important;
 }
 
 /* =========================================================

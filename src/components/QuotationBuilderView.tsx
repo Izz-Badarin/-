@@ -1,8 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AuditLogRecord,
   Client,
+  CustomerPricingTier,
+  CustomerRoiAssumptions,
+  PricingComplianceEvaluation,
+  PricingMethod,
+  PricingRuleOverride,
+  PricingRuleSource,
   Product,
   ProductVariant,
+  QuotationApprovalStatus,
   QuotationComparisonOffer,
   QuotationContractDraft,
   QuotationExtraCharges,
@@ -26,6 +34,7 @@ import {
   ArrowUp,
   BatteryCharging,
   BookmarkPlus,
+  Calculator,
   CheckCircle2,
   ChevronDown,
   ChevronLeft,
@@ -56,9 +65,11 @@ import {
   Plus,
   PlusCircle,
   Printer,
+  RefreshCw,
   RotateCcw,
   Search,
   Share2,
+  ShieldAlert,
   SlidersHorizontal,
   Star,
   Sun,
@@ -89,6 +100,7 @@ import {
   canConvertQuotationToContract,
   clearQuotationBuilderDraft,
   cloneSolarOffer,
+  computeComparisonOffersBaselineDeltas,
   computeGroupFinancials,
   computePricingFromBreakdown,
   computeQuotationInternalCosting,
@@ -124,6 +136,16 @@ import {
   summarizeQuotationSystem,
   validateQuotationTransition,
 } from '../services/quotationWorkflow';
+import {
+  computeSevenStagePricing,
+  evaluateQuotationPricingCompliance,
+  getCurrencyExchangeRateToIls,
+  getEffectiveCompanyPricingSettings,
+  getRolePricingPermissions,
+  PRICING_RULE_SOURCE_LABELS,
+  resolveEffectivePricingRule,
+} from '../services/pricingEngine';
+import { buildQuotationPricingAuditLog } from '../services/auditService';
 import { loadLocalEnergySettings } from '../services/energySettingsService';
 import { getProductAvailability } from '../services/inventoryReservation';
 import { QuotationDetailsDrawer } from './quotation/QuotationDetailsDrawer';
@@ -134,6 +156,9 @@ import { ProductCardPicker } from './quotation/ProductCardPicker';
 import { QuotationItemsWorkspace } from './quotation/QuotationItemsWorkspace';
 import { QuotationTemplatesDrawer } from './quotation/QuotationTemplatesDrawer';
 import { ComparisonOfferCard } from './quotation/ComparisonOfferCard';
+import { PricingSimulatorModal } from './quotation/PricingSimulatorModal';
+import { InstallationCalcModal } from './quotation/InstallationCalcModal';
+import { CustomerRoiReportModal } from './quotation/CustomerRoiReportModal';
 
 interface QuotationBuilderViewProps {
   products: Product[];
@@ -150,6 +175,7 @@ interface QuotationBuilderViewProps {
   onSaveQuotation: (quotation: SavedQuotation) => void;
   onDeleteQuotation: (id: string) => void;
   onConvertToContract?: (draft: QuotationContractDraft) => { contractId: string; contractNumber: string } | void;
+  onAppendAuditLog?: (entry: AuditLogRecord) => void;
 }
 
 type QuoteSubView = 'kanban' | 'cards' | 'builder' | 'archive';
@@ -169,12 +195,19 @@ interface QuotationDraftPayload {
   discountIls: number;
   quoteCurrency: 'ILS' | 'USD' | 'JOD';
   quoteExchangeRate: number;
+  lockedExchangeRate?: number;
   extraCharges: QuotationExtraCharges;
   steelCost: number;
   breakersCost: number;
   extraCosts: number;
   profitCost: number;
   pricingMode: QuotationPricingMode;
+  pricingMethod?: PricingMethod;
+  targetProfitPercent?: number;
+  appliedPricingRuleSource?: PricingRuleSource;
+  customerPricingTier?: CustomerPricingTier;
+  projectPricingRule?: PricingRuleOverride;
+  roiAssumptions?: CustomerRoiAssumptions;
   paymentTerms: string;
   deliveryTerms: string;
   warrantyTerms: string;
@@ -212,10 +245,19 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
   onSaveQuotation,
   onDeleteQuotation,
   onConvertToContract,
+  onAppendAuditLog,
 }) => {
   const { settings, currencySymbol, formatMoney, convertFromIls, convertToIls } = useAppSettings();
   const { profile } = useAuth();
-  const canViewFinancials = profile?.role !== 'viewer' && profile?.role !== 'user';
+  const rolePricingPerms = useMemo(
+    () => getRolePricingPermissions(profile?.role, settings),
+    [profile?.role, settings]
+  );
+  const companyPricingCfg = useMemo(
+    () => getEffectiveCompanyPricingSettings(settings),
+    [settings]
+  );
+  const canViewFinancials = rolePricingPerms.canViewCostsAndProfit;
   const vatRate = settings.vatRate ?? 16;
 
   const normalizedQuotations = useMemo(
@@ -302,6 +344,36 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
 
   // Unified Live Pricing State
   const [pricingMode, setPricingMode] = useState<QuotationPricingMode>('sell_prices');
+  const [pricingMethod, setPricingMethod] = useState<PricingMethod>(
+    () => companyPricingCfg.defaultMethod
+  );
+  const [targetProfitPercent, setTargetProfitPercent] = useState<number>(() =>
+    companyPricingCfg.defaultMethod === 'markup'
+      ? companyPricingCfg.defaultMarkupPercent
+      : companyPricingCfg.defaultMarginPercent
+  );
+  const [appliedPricingRuleSource, setAppliedPricingRuleSource] =
+    useState<PricingRuleSource>('company_default');
+  const [customerPricingTier, setCustomerPricingTier] = useState<CustomerPricingTier | undefined>(
+    undefined
+  );
+  const [projectPricingRule, setProjectPricingRule] = useState<PricingRuleOverride | undefined>(
+    undefined
+  );
+  const [lockedExchangeRate, setLockedExchangeRate] = useState<number | undefined>(undefined);
+  const [approvalStatus, setApprovalStatus] = useState<QuotationApprovalStatus>('not_required');
+  const [approvalRequestedBy, setApprovalRequestedBy] = useState<string | undefined>(undefined);
+  const [approvalRequestedAt, setApprovalRequestedAt] = useState<string | undefined>(undefined);
+  const [approvalReason, setApprovalReason] = useState<string | undefined>(undefined);
+  const [approvedByState, setApprovedByState] = useState<string | undefined>(undefined);
+  const [approvedAtState, setApprovedAtState] = useState<string | undefined>(undefined);
+  const [rejectedReasonState, setRejectedReasonState] = useState<string | undefined>(undefined);
+  const [roiAssumptions, setRoiAssumptions] = useState<CustomerRoiAssumptions | undefined>(undefined);
+  const [comparisonViewMode, setComparisonViewMode] = useState<'customer' | 'management'>('customer');
+  const [simulatorOpen, setSimulatorOpen] = useState(false);
+  const [installCalcOpen, setInstallCalcOpen] = useState(false);
+  const [roiModalOpen, setRoiModalOpen] = useState(false);
+  const [approvalReasonDraft, setApprovalReasonDraft] = useState('');
   const [steelCost, setSteelCost] = useState<number>(0);
   const [breakersCost, setBreakersCost] = useState<number>(0);
   const [extraCosts, setExtraCosts] = useState<number>(0);
@@ -665,20 +737,120 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
   const revenueExclAddedVat =
     taxMode === 'exclusive' ? activeBuilderFinancials.subTotal : activeBuilderFinancials.finalTotal;
 
+  const sevenStagePricing = useMemo(() => {
+    const primaryComp =
+      isComparisonOffer && comparisonOffers.length > 0 && items.length === 0
+        ? recalculateSolarOption(
+            getPrimaryComparisonOffer(comparisonOffers) || comparisonOffers[0],
+            products,
+            { kwhTariffIls, taxMode, vatRatePercent: vatRate }
+          )
+        : undefined;
+    const costBase = primaryComp ? primaryComp.totalSystemCostIls || 0 : builderProjectCost;
+    const explicitGrossBeforeDisc = primaryComp
+      ? primaryComp.beforeDiscountPriceIls || primaryComp.finalPriceIls + (primaryComp.discountIls || 0)
+      : pricingMode === 'sell_prices'
+        ? builderNetItemsSellTotal + builderOverheadCost
+        : builderProjectCost + Math.max(0, Number(profitCost) || 0);
+
+    return computeSevenStagePricing({
+      actualCostIls: costBase,
+      method: pricingMethod,
+      targetPercent: targetProfitPercent,
+      discountIls: primaryComp ? primaryComp.discountIls || 0 : discountIls,
+      taxMode,
+      vatRatePercent: vatRate,
+      explicitSellingBeforeDiscountIls: explicitGrossBeforeDisc,
+    });
+  }, [
+    isComparisonOffer,
+    comparisonOffers,
+    items.length,
+    products,
+    kwhTariffIls,
+    taxMode,
+    vatRate,
+    builderProjectCost,
+    pricingMode,
+    builderNetItemsSellTotal,
+    builderOverheadCost,
+    profitCost,
+    pricingMethod,
+    targetProfitPercent,
+    discountIls,
+  ]);
+
   const builderActualProfit = useMemo(
-    () => calculateProfit(revenueExclAddedVat, builderProjectCost),
-    [revenueExclAddedVat, builderProjectCost]
+    () => Math.round(sevenStagePricing.actualProfitIls),
+    [sevenStagePricing.actualProfitIls]
   );
 
   const builderProfitMargin = useMemo(
-    () => calculateProfitMargin(builderActualProfit, revenueExclAddedVat),
-    [builderActualProfit, revenueExclAddedVat]
+    () => sevenStagePricing.actualMarginPercent,
+    [sevenStagePricing.actualMarginPercent]
   );
 
-  const builderMarkupPercent = useMemo(() => {
-    if (builderProjectCost <= 0) return 0;
-    return Number((((Math.max(0, profitCost) || 0) / builderProjectCost) * 100).toFixed(1));
-  }, [profitCost, builderProjectCost]);
+  const builderMarkupPercent = useMemo(
+    () => sevenStagePricing.actualMarkupPercent,
+    [sevenStagePricing.actualMarkupPercent]
+  );
+
+  const builderPricingCompliance: PricingComplianceEvaluation = useMemo(() => {
+    const prodMap = new Map(products.map((p) => [p.id, p]));
+    const itemsFloor = items.reduce((sum, it) => {
+      const p = prodMap.get(it.productId);
+      const minP = Number(p?.minSellingPrice) || 0;
+      return sum + (minP > 0 ? minP * Math.max(0, Number(it.qty) || 0) : 0);
+    }, 0);
+    const primaryComp =
+      isComparisonOffer && comparisonOffers.length > 0 && items.length === 0
+        ? recalculateSolarOption(
+            getPrimaryComparisonOffer(comparisonOffers) || comparisonOffers[0],
+            products,
+            { kwhTariffIls, taxMode, vatRatePercent: vatRate }
+          )
+        : undefined;
+
+    const standardBaseline = computeSevenStagePricing({
+      actualCostIls: sevenStagePricing.actualCostIls,
+      method: companyPricingCfg.defaultMethod,
+      targetPercent:
+        companyPricingCfg.defaultMethod === 'markup'
+          ? companyPricingCfg.defaultMarkupPercent
+          : companyPricingCfg.defaultMarginPercent,
+      discountIls: 0,
+      taxMode: 'none',
+      vatRatePercent: vatRate,
+    }).sellingBeforeDiscountIls;
+
+    return evaluateQuotationPricingCompliance({
+      actualCostIls: sevenStagePricing.actualCostIls,
+      sellingBeforeDiscountIls: sevenStagePricing.sellingBeforeDiscountIls,
+      discountIls: sevenStagePricing.discountIls,
+      sellingAfterDiscountBeforeTaxIls: sevenStagePricing.sellingAfterDiscountIls,
+      minSellingPriceFloorIls: primaryComp?.minSellingPriceIls || itemsFloor,
+      standardSellingPriceIls: standardBaseline,
+      settings,
+      actorRole: profile?.role,
+    });
+  }, [
+    products,
+    items,
+    isComparisonOffer,
+    comparisonOffers,
+    kwhTariffIls,
+    taxMode,
+    vatRate,
+    sevenStagePricing,
+    companyPricingCfg,
+    settings,
+    profile?.role,
+  ]);
+
+  const comparisonOffersWithDeltas = useMemo(
+    () => computeComparisonOffersBaselineDeltas(comparisonOffers),
+    [comparisonOffers]
+  );
 
   const parsedBmsOverride =
     bmsCountOverride.trim() !== '' && Number.isFinite(Number(bmsCountOverride))
@@ -842,13 +1014,43 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
       pricing: {
         ...currentPricingSnapshot,
         totalPrice: Math.round(activeBuilderFinancials.finalTotal),
+        pricingMethod,
+        targetProfitPercent,
+        appliedRuleSource: appliedPricingRuleSource,
+        marginPercent: builderProfitMargin,
+        markupPercent: builderMarkupPercent,
       },
+      pricingMethod,
+      targetProfitPercent,
+      appliedPricingRuleSource,
+      customerPricingTier,
+      projectPricingRule,
+      lockedExchangeRate:
+        quoteCurrency === 'ILS'
+          ? 1
+          : lockedExchangeRate || Math.max(0.01, Number(quoteExchangeRate) || 1),
+      pricingCompliance: builderPricingCompliance,
+      approvalStatus:
+        approvalStatus === 'approved'
+          ? 'approved'
+          : approvalStatus === 'rejected'
+            ? 'rejected'
+            : builderPricingCompliance.requiresApproval
+              ? quoteStatus === 'awaiting_approval'
+                ? 'pending_approval'
+                : approvalStatus
+              : 'not_required',
+      approvalRequestedBy,
+      approvalRequestedAt,
+      approvalReason,
+      rejectedReason: rejectedReasonState,
+      roiAssumptions,
       versions: existing?.versions,
       activityLogs: existing?.activityLogs,
       approvedAt:
-        existing?.approvedAt || (quoteStatus === 'accepted' ? nowIso : undefined),
+        approvedAtState || existing?.approvedAt || (quoteStatus === 'accepted' ? nowIso : undefined),
       approvedBy:
-        existing?.approvedBy || (quoteStatus === 'accepted' ? actorName : undefined),
+        approvedByState || existing?.approvedBy || (quoteStatus === 'accepted' ? actorName : undefined),
       isArchived: existing?.isArchived,
       archivedAt: existing?.archivedAt,
       convertedContractId: existing?.convertedContractId,
@@ -889,13 +1091,26 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
 
   const handleApplyProfitPreset = (targetProfitIls: number) => {
     setPricingMode('cost_plus');
+    setAppliedPricingRuleSource('manual_override');
     setProfitCost(Math.max(0, Math.round(targetProfitIls)));
   };
 
-  const handleApplyProfitPercent = (pct: number) => {
-    setPricingMode('cost_plus');
+  const handleApplyProfitPercent = (pct: number, overrideMethod?: PricingMethod) => {
+    const activeMethod = overrideMethod || pricingMethod;
     const safePct = Math.max(0, Number(pct) || 0);
-    setProfitCost(Math.max(0, Math.round((builderProjectCost * safePct) / 100)));
+    const stage = computeSevenStagePricing({
+      actualCostIls: builderProjectCost,
+      method: activeMethod,
+      targetPercent: safePct,
+      discountIls: 0,
+      taxMode: 'none',
+      vatRatePercent: vatRate,
+    });
+    setPricingMode('cost_plus');
+    setPricingMethod(activeMethod);
+    setTargetProfitPercent(safePct);
+    setAppliedPricingRuleSource('manual_override');
+    setProfitCost(Math.max(0, Math.round(stage.targetProfitIls)));
   };
 
   const handleApplyReadyPresetInBuilder = (preset: ReadyCapacityPreset) => {
@@ -984,6 +1199,13 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
       return;
     }
 
+    if (quoteStatus === 'accepted' && builderPricingCompliance.requiresApproval && approvalStatus !== 'approved') {
+      showWarning(
+        'يوجد استثناء تسعير يتطلب موافقة الإدارة قبل اعتماد العرض. أرسل لطلب الاعتماد أو اعتمد الاستثناء أولاً.'
+      );
+      return;
+    }
+
     const nextVer = asNewVersion && existing ? (existing.currentVersion || 1) + 1 : currentVersion || 1;
     const base = buildCurrentQuoteSnapshot(id, nextVer);
     if (asNewVersion && existing && isQuotationLockedForDirectEdit(existing.status)) {
@@ -1018,6 +1240,34 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
       activityLogs: updatedLogs,
     };
 
+    if (
+      existing &&
+      onAppendAuditLog &&
+      (existing.pricing?.totalPrice !== finalRecord.pricing?.totalPrice ||
+        existing.discount !== finalRecord.discount)
+    ) {
+      onAppendAuditLog(
+        buildQuotationPricingAuditLog({
+          quotationId: finalRecord.id,
+          quotationNumber: finalRecord.quotationNumber,
+          operationType: 'pricing_override',
+          fieldChanged: 'finalPrice / discount',
+          oldValue: String(existing.pricing?.totalPrice ?? 0),
+          newValue: String(finalRecord.pricing?.totalPrice ?? 0),
+          oldProfitPercentage: existing.pricing?.marginPercent,
+          newProfitPercentage: builderProfitMargin,
+          oldSalePrice: existing.pricing?.totalPrice,
+          newSalePrice: finalRecord.pricing?.totalPrice,
+          reason,
+          actor: {
+            email: profile?.email || actorName,
+            name: actorName,
+            role: profile?.role,
+          },
+        })
+      );
+    }
+
     setActiveQuoteId(id);
     setCurrentVersion(nextVer);
     setVersionReasonInput('');
@@ -1029,6 +1279,123 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
       asNewVersion
         ? `تم حفظ النسخة الجديدة V${nextVer} من العرض ${finalRecord.quotationNumber}.`
         : `تم حفظ عرض السعر ${finalRecord.quotationNumber} (V${nextVer}).`
+    );
+  };
+
+  const handleRequestPricingApproval = () => {
+    const id = activeQuoteId || `qt-${Date.now()}`;
+    const nowIso = new Date().toISOString();
+    const reasonText =
+      approvalReasonDraft.trim() ||
+      builderPricingCompliance.violations.map((v) => v.messageAr).join(' · ') ||
+      'طلب استثناء تسعير من الإدارة';
+    setQuoteStatus('awaiting_approval');
+    setApprovalStatus('pending_approval');
+    setApprovalRequestedBy(actorName);
+    setApprovalRequestedAt(nowIso);
+    setApprovalReason(reasonText);
+
+    const base = buildCurrentQuoteSnapshot(id, currentVersion || 1);
+    base.status = 'awaiting_approval';
+    base.approvalStatus = 'pending_approval';
+    base.approvalRequestedBy = actorName;
+    base.approvalRequestedAt = nowIso;
+    base.approvalReason = reasonText;
+    base.activityLogs = appendQuotationLog(base.activityLogs, {
+      action: 'طلب موافقة الإدارة على التسعير',
+      details: reasonText,
+      actor: actorName,
+      newStatus: 'awaiting_approval',
+      version: base.currentVersion,
+    });
+    setActiveQuoteId(id);
+    onSaveQuotation(base);
+    if (onAppendAuditLog) {
+      onAppendAuditLog(
+        buildQuotationPricingAuditLog({
+          quotationId: base.id,
+          quotationNumber: base.quotationNumber,
+          operationType: 'approval_requested',
+          fieldChanged: 'approvalStatus',
+          oldValue: approvalStatus,
+          newValue: 'pending_approval',
+          newProfitPercentage: builderProfitMargin,
+          newSalePrice: Math.round(activeBuilderFinancials.finalTotal),
+          reason: reasonText,
+          actor: { email: profile?.email || actorName, name: actorName, role: profile?.role },
+        })
+      );
+    }
+    setApprovalReasonDraft('');
+    showToast('تم إرسال عرض السعر إلى الإدارة لاعتماد استثناء التسعير.');
+  };
+
+  const handleGrantOrRejectPricingApproval = (decision: 'approve' | 'reject') => {
+    if (!rolePricingPerms.canApproveExceptions) {
+      showWarning('صلاحية اعتماد أو رفض استثناءات التسعير متاحة للإدارة فقط.');
+      return;
+    }
+    const id = activeQuoteId || `qt-${Date.now()}`;
+    const nowIso = new Date().toISOString();
+    const reasonText =
+      approvalReasonDraft.trim() ||
+      (decision === 'approve' ? 'اعتماد إداري لاستثناء التسعير' : 'رفض استثناء التسعير');
+
+    const nextApprovalStatus: QuotationApprovalStatus =
+      decision === 'approve' ? 'approved' : 'rejected';
+    const nextQuoteStatus: NormalizedQuotationStatus =
+      decision === 'approve' ? 'accepted' : 'rejected';
+
+    setApprovalStatus(nextApprovalStatus);
+    setQuoteStatus(nextQuoteStatus);
+    if (decision === 'approve') {
+      setApprovedByState(actorName);
+      setApprovedAtState(nowIso);
+      setRejectedReasonState(undefined);
+    } else {
+      setRejectedReasonState(reasonText);
+    }
+
+    const base = buildCurrentQuoteSnapshot(id, currentVersion || 1);
+    base.status = nextQuoteStatus;
+    base.approvalStatus = nextApprovalStatus;
+    if (decision === 'approve') {
+      base.approvedBy = actorName;
+      base.approvedAt = nowIso;
+      base.rejectedReason = undefined;
+    } else {
+      base.rejectedReason = reasonText;
+    }
+    base.activityLogs = appendQuotationLog(base.activityLogs, {
+      action: decision === 'approve' ? 'اعتماد استثناء التسعير' : 'رفض استثناء التسعير',
+      details: reasonText,
+      actor: actorName,
+      newStatus: nextQuoteStatus,
+      version: base.currentVersion,
+    });
+    setActiveQuoteId(id);
+    onSaveQuotation(base);
+    if (onAppendAuditLog) {
+      onAppendAuditLog(
+        buildQuotationPricingAuditLog({
+          quotationId: base.id,
+          quotationNumber: base.quotationNumber,
+          operationType: decision === 'approve' ? 'approval_granted' : 'approval_rejected',
+          fieldChanged: 'approvalStatus',
+          oldValue: approvalStatus,
+          newValue: nextApprovalStatus,
+          newProfitPercentage: builderProfitMargin,
+          newSalePrice: Math.round(activeBuilderFinancials.finalTotal),
+          reason: reasonText,
+          actor: { email: profile?.email || actorName, name: actorName, role: profile?.role },
+        })
+      );
+    }
+    setApprovalReasonDraft('');
+    showToast(
+      decision === 'approve'
+        ? 'تم اعتماد استثناء التسعير وأصبح العرض مقبولاً.'
+        : 'تم رفض استثناء التسعير وتحديث حالة العرض.'
     );
   };
 
@@ -1123,7 +1490,35 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
     setTaxMode(q.taxMode);
     setDiscountIls(q.discount || 0);
     setQuoteCurrency(q.currency || 'ILS');
-    setQuoteExchangeRate(q.exchangeRate || QUOTATION_CURRENCY_META[q.currency || 'ILS'].defaultRate);
+    const resolvedFx =
+      q.lockedExchangeRate ||
+      q.exchangeRate ||
+      getCurrencyExchangeRateToIls(q.currency || 'ILS', settings);
+    setQuoteExchangeRate(resolvedFx);
+    setLockedExchangeRate(q.lockedExchangeRate || resolvedFx);
+    setPricingMethod(q.pricingMethod || q.pricing?.pricingMethod || companyPricingCfg.defaultMethod);
+    setTargetProfitPercent(
+      typeof q.targetProfitPercent === 'number'
+        ? q.targetProfitPercent
+        : typeof q.pricing?.targetProfitPercent === 'number'
+          ? q.pricing.targetProfitPercent
+          : companyPricingCfg.defaultMethod === 'markup'
+            ? companyPricingCfg.defaultMarkupPercent
+            : companyPricingCfg.defaultMarginPercent
+    );
+    setAppliedPricingRuleSource(
+      q.appliedPricingRuleSource || q.pricing?.appliedRuleSource || 'company_default'
+    );
+    setCustomerPricingTier(q.customerPricingTier);
+    setProjectPricingRule(q.projectPricingRule);
+    setApprovalStatus(q.approvalStatus || 'not_required');
+    setApprovalRequestedBy(q.approvalRequestedBy);
+    setApprovalRequestedAt(q.approvalRequestedAt);
+    setApprovalReason(q.approvalReason);
+    setApprovedByState(q.approvedBy);
+    setApprovedAtState(q.approvedAt);
+    setRejectedReasonState(q.rejectedReason);
+    setRoiAssumptions(q.roiAssumptions);
     setExtraCharges(q.extraCharges || { installation: 0, transport: 0, labor: 0, other: 0 });
     setPaymentTerms(q.paymentTerms || '50% دفعة مقدمة عند التوقيع و50% عند التوريد والتشغيل.');
     setDeliveryTerms(q.deliveryTerms || 'مدة التوريد والتركيب 5-7 أيام عمل من تاريخ الدفعة الأولى.');
@@ -1224,6 +1619,19 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
     const currentStatus = normalizeQuotationStatus(q.status);
     if (currentStatus === targetStatus) return;
 
+    if (
+      targetStatus === 'accepted' &&
+      q.pricingCompliance?.requiresApproval &&
+      q.approvalStatus !== 'approved'
+    ) {
+      if (!rolePricingPerms.canApproveExceptions) {
+        showWarning(
+          'هذا العرض يتطلب موافقة الإدارة على استثناء التسعير قبل اعتماده أو تحويله لعقد.'
+        );
+        return;
+      }
+    }
+
     if (strictDragValidation) {
       const check = validateQuotationTransition(currentStatus, targetStatus);
       if (!check.allowed) {
@@ -1246,7 +1654,11 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
       ...q,
       status: targetStatus,
       ...(targetStatus === 'accepted'
-        ? { approvedAt: q.approvedAt || nowIso, approvedBy: q.approvedBy || actorName }
+        ? {
+            approvedAt: q.approvedAt || nowIso,
+            approvedBy: q.approvedBy || actorName,
+            ...(q.pricingCompliance?.requiresApproval ? { approvalStatus: 'approved' as const } : {}),
+          }
         : {}),
       activityLogs: updatedLogs,
       updatedAt: nowIso,
@@ -1332,6 +1744,24 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
     setDiscountIls(0);
     setQuoteCurrency('ILS');
     setQuoteExchangeRate(1);
+    setLockedExchangeRate(1);
+    setPricingMethod(companyPricingCfg.defaultMethod);
+    setTargetProfitPercent(
+      companyPricingCfg.defaultMethod === 'markup'
+        ? companyPricingCfg.defaultMarkupPercent
+        : companyPricingCfg.defaultMarginPercent
+    );
+    setAppliedPricingRuleSource('company_default');
+    setCustomerPricingTier(undefined);
+    setProjectPricingRule(undefined);
+    setApprovalStatus('not_required');
+    setApprovalRequestedBy(undefined);
+    setApprovalRequestedAt(undefined);
+    setApprovalReason(undefined);
+    setApprovedByState(undefined);
+    setApprovedAtState(undefined);
+    setRejectedReasonState(undefined);
+    setRoiAssumptions(undefined);
     setExtraCharges({ installation: 0, transport: 0, labor: 0, other: 0 });
     setPaymentTerms('50% دفعة مقدمة عند التوقيع و50% عند التوريد والتشغيل.');
     setDeliveryTerms('مدة التوريد والتركيب 5-7 أيام عمل من تاريخ الدفعة الأولى.');
@@ -1396,12 +1826,19 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
         discountIls,
         quoteCurrency,
         quoteExchangeRate,
+        lockedExchangeRate,
         extraCharges,
         steelCost,
         breakersCost,
         extraCosts,
         profitCost,
         pricingMode,
+        pricingMethod,
+        targetProfitPercent,
+        appliedPricingRuleSource,
+        customerPricingTier,
+        projectPricingRule,
+        roiAssumptions,
         paymentTerms,
         deliveryTerms,
         warrantyTerms,
@@ -1434,12 +1871,19 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
     discountIls,
     quoteCurrency,
     quoteExchangeRate,
+    lockedExchangeRate,
     extraCharges,
     steelCost,
     breakersCost,
     extraCosts,
     profitCost,
     pricingMode,
+    pricingMethod,
+    targetProfitPercent,
+    appliedPricingRuleSource,
+    customerPricingTier,
+    projectPricingRule,
+    roiAssumptions,
     paymentTerms,
     deliveryTerms,
     warrantyTerms,
@@ -1469,6 +1913,17 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
     setDiscountIls(draft.discountIls || 0);
     setQuoteCurrency(draft.quoteCurrency || 'ILS');
     setQuoteExchangeRate(draft.quoteExchangeRate || 1);
+    setLockedExchangeRate(draft.lockedExchangeRate || draft.quoteExchangeRate || 1);
+    setPricingMethod(draft.pricingMethod || companyPricingCfg.defaultMethod);
+    setTargetProfitPercent(
+      typeof draft.targetProfitPercent === 'number'
+        ? draft.targetProfitPercent
+        : companyPricingCfg.defaultMarginPercent
+    );
+    setAppliedPricingRuleSource(draft.appliedPricingRuleSource || 'company_default');
+    setCustomerPricingTier(draft.customerPricingTier);
+    setProjectPricingRule(draft.projectPricingRule);
+    setRoiAssumptions(draft.roiAssumptions);
     setExtraCharges(draft.extraCharges || { installation: 0, transport: 0, labor: 0, other: 0 });
     setSteelCost(draft.steelCost || 0);
     setBreakersCost(draft.breakersCost || 0);
@@ -3025,14 +3480,17 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
                 <option value="cancelled">ملغي</option>
               </select>
 
-              {/* Inline Currency & FX Switcher */}
+              {/* Inline Currency & Locked FX Switcher */}
               <div className="inline-flex items-center bg-slate-950 border border-slate-700 rounded-xl px-2 py-1 gap-1.5">
                 <select
                   value={quoteCurrency}
                   onChange={(e) => {
                     const nextCur = e.target.value as 'ILS' | 'USD' | 'JOD';
+                    const liveRate =
+                      nextCur === 'ILS' ? 1 : getCurrencyExchangeRateToIls(nextCur, settings);
                     setQuoteCurrency(nextCur);
-                    setQuoteExchangeRate(QUOTATION_CURRENCY_META[nextCur].defaultRate);
+                    setQuoteExchangeRate(liveRate);
+                    setLockedExchangeRate(liveRate);
                   }}
                   aria-label="عملة العرض"
                   className="bg-transparent text-amber-300 font-mono font-bold text-xs focus:outline-none"
@@ -3042,15 +3500,34 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
                   <option value="JOD" className="bg-slate-900">JOD د.أ</option>
                 </select>
                 {quoteCurrency !== 'ILS' && (
-                  <input
-                    type="number"
-                    min={0.01}
-                    step="0.01"
-                    value={quoteExchangeRate}
-                    onChange={(e) => setQuoteExchangeRate(Math.max(0.01, Number(e.target.value) || 1))}
-                    title="سعر الصرف مقابل الشيكل"
-                    className="w-14 bg-slate-900 border border-slate-700 rounded px-1 py-0.5 text-[11px] font-mono text-white text-center"
-                  />
+                  <>
+                    <input
+                      type="number"
+                      min={0.01}
+                      step="0.01"
+                      value={quoteExchangeRate}
+                      onChange={(e) => {
+                        const r = Math.max(0.01, Number(e.target.value) || 1);
+                        setQuoteExchangeRate(r);
+                        setLockedExchangeRate(r);
+                      }}
+                      title="سعر الصرف المثبت للعرض مقابل الشيكل"
+                      className="w-14 bg-slate-900 border border-slate-700 rounded px-1 py-0.5 text-[11px] font-mono text-white text-center"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const latest = getCurrencyExchangeRateToIls(quoteCurrency, settings);
+                        setQuoteExchangeRate(latest);
+                        setLockedExchangeRate(latest);
+                        showToast(`تم تحديث سعر الصرف المثبت إلى ${latest} ₪.`);
+                      }}
+                      title="تحديث سعر الصرف من الإعدادات"
+                      className="p-1 rounded bg-slate-800 hover:bg-[#2457C5] text-sky-300 hover:text-white transition"
+                    >
+                      <RefreshCw className="w-3 h-3" />
+                    </button>
+                  </>
                 )}
               </div>
 
@@ -3076,7 +3553,7 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
                   onClick={() => setIsComparisonOffer(false)}
                   className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition whitespace-nowrap ${
                     !isComparisonOffer
-                      ? 'bg-slate-800 text-white'
+                      ? 'bg-[#2457C5] text-white'
                       : 'text-slate-400 hover:text-white'
                   }`}
                 >
@@ -3087,8 +3564,8 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
                   onClick={() => setIsComparisonOffer(true)}
                   className={`px-2.5 py-1.5 rounded-lg text-[11px] font-black transition flex items-center gap-1 whitespace-nowrap ${
                     isComparisonOffer
-                      ? 'bg-amber-500 text-slate-950'
-                      : 'text-amber-300 hover:bg-amber-500/10'
+                      ? 'bg-[#2457C5] text-white'
+                      : 'text-sky-300 hover:bg-[#2457C5]/15'
                   }`}
                 >
                   <GitCompare className="w-3.5 h-3.5" />
@@ -3111,10 +3588,19 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
 
               <button
                 type="button"
+                onClick={() => setRoiModalOpen(true)}
+                className="min-h-[38px] px-3 py-1.5 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 font-bold flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <TrendingUp className="w-4 h-4" />
+                <span>تقرير العائد ROI</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setLivePreviewOpen((p) => !p)}
                 className={`min-h-[38px] px-3 py-1.5 rounded-xl border font-bold flex items-center gap-1.5 transition whitespace-nowrap ${
                   livePreviewOpen
-                    ? 'bg-sky-500 text-slate-950 border-sky-400 font-black'
+                    ? 'bg-[#2457C5] text-white border-[#2457C5] font-black'
                     : 'bg-slate-800 hover:bg-slate-700 text-sky-300 border-slate-700'
                 }`}
               >
@@ -3557,6 +4043,33 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
                               setClientPhone(c.phone);
                               setClientAddress(c.address);
                               setClientEmail(c.email || '');
+                              setCustomerPricingTier(c.pricingTier);
+                              const resolvedRule = resolveEffectivePricingRule({
+                                settings,
+                                projectRule: projectPricingRule,
+                                customerTier: c.pricingTier,
+                                customerCustomRule:
+                                  typeof c.customDiscountPercent === 'number' &&
+                                  c.customDiscountPercent > 0
+                                    ? {
+                                        method: pricingMethod,
+                                        percent: targetProfitPercent,
+                                        discountPercent: c.customDiscountPercent,
+                                      }
+                                    : undefined,
+                              });
+                              setAppliedPricingRuleSource(resolvedRule.source);
+                              if (resolvedRule.discountPercent > 0 && activeBuilderFinancials.rawSubTotal > 0) {
+                                setDiscountIls(
+                                  Math.round(
+                                    (activeBuilderFinancials.rawSubTotal *
+                                      resolvedRule.discountPercent) /
+                                      100
+                                  )
+                                );
+                              }
+                            } else {
+                              setCustomerPricingTier(undefined);
                             }
                           }}
                           className="w-full min-h-[38px] bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-1.5 text-white"
@@ -4199,18 +4712,46 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
                         </div>
                       ))}
 
-                      {/* Live Side-by-Side Comparison Preview Table */}
+                      {/* Live Side-by-Side Comparison Preview Table (Dual Customer vs Management View) */}
                       {comparisonOffers.length > 1 && (
-                        <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-2">
-                          <div className="font-bold text-slate-200 text-[11px]">
-                            جدول المقارنة الفوري بين الخيارات:
+                        <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="font-bold text-slate-200 text-[11px]">
+                              جدول المقارنة الفوري بين الخيارات ({comparisonViewMode === 'management' && canViewFinancials ? 'عرض الإدارة التحليلي' : 'عرض العميل'}):
+                            </div>
+                            <div className="inline-flex bg-slate-900 border border-slate-700 rounded-lg p-0.5 gap-0.5 text-[10px]">
+                              <button
+                                type="button"
+                                onClick={() => setComparisonViewMode('customer')}
+                                className={`px-2.5 py-1 rounded font-bold transition ${
+                                  comparisonViewMode === 'customer' || !canViewFinancials
+                                    ? 'bg-[#2457C5] text-white'
+                                    : 'text-slate-300 hover:text-white'
+                                }`}
+                              >
+                                عرض العميل
+                              </button>
+                              {canViewFinancials && (
+                                <button
+                                  type="button"
+                                  onClick={() => setComparisonViewMode('management')}
+                                  className={`px-2.5 py-1 rounded font-bold transition ${
+                                    comparisonViewMode === 'management'
+                                      ? 'bg-[#2457C5] text-white'
+                                      : 'text-slate-300 hover:text-white'
+                                  }`}
+                                >
+                                  عرض الإدارة (التكاليف والأرباح)
+                                </button>
+                              )}
+                            </div>
                           </div>
                           <div className="overflow-x-auto">
-                            <table className="w-full text-[11px] border-collapse min-w-[580px]">
+                            <table className="w-full text-[11px] border-collapse min-w-[620px]">
                               <thead>
                                 <tr className="bg-slate-900 text-slate-300 border-b border-slate-800">
                                   <th className="p-2 text-right font-bold">المعيار الفني / المالي</th>
-                                  {comparisonOffers.map((o) => (
+                                  {comparisonOffersWithDeltas.map((o) => (
                                     <th
                                       key={`bld-th-${o.id}`}
                                       className={`p-2 text-center font-black ${
@@ -4225,7 +4766,7 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
                               <tbody className="divide-y divide-slate-800/80">
                                 <tr>
                                   <td className="p-2 font-bold text-slate-400">الانفيرتر</td>
-                                  {comparisonOffers.map((o) => (
+                                  {comparisonOffersWithDeltas.map((o) => (
                                     <td key={`bld-inv-${o.id}`} className="p-2 text-center text-slate-200">
                                       {o.inverterLabel} ({o.phaseType === '3-Phase' ? '3 فاز' : '1 فاز'})
                                     </td>
@@ -4233,7 +4774,7 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
                                 </tr>
                                 <tr>
                                   <td className="p-2 font-bold text-slate-400">الألواح والقدرة</td>
-                                  {comparisonOffers.map((o) => (
+                                  {comparisonOffersWithDeltas.map((o) => (
                                     <td key={`bld-pan-${o.id}`} className="p-2 text-center font-mono text-slate-200">
                                       {o.panelCount} × {o.panelPowerW}W ({o.capacityKw} kWp)
                                     </td>
@@ -4241,7 +4782,7 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
                                 </tr>
                                 <tr>
                                   <td className="p-2 font-bold text-cyan-300">الشركة والموديل (البطاريات)</td>
-                                  {comparisonOffers.map((o) => {
+                                  {comparisonOffersWithDeltas.map((o) => {
                                     const bm = normalizeOfferBatteries(o);
                                     return (
                                       <td key={`bld-bm-${o.id}`} className="p-2 text-center text-slate-200">
@@ -4252,7 +4793,7 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
                                 </tr>
                                 <tr>
                                   <td className="p-2 font-bold text-cyan-300">عدد البطاريات</td>
-                                  {comparisonOffers.map((o) => {
+                                  {comparisonOffersWithDeltas.map((o) => {
                                     const bm = normalizeOfferBatteries(o);
                                     return (
                                       <td key={`bld-bq-${o.id}`} className="p-2 text-center font-mono font-bold text-amber-300">
@@ -4263,7 +4804,7 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
                                 </tr>
                                 <tr>
                                   <td className="p-2 font-bold text-cyan-300">سعة البطارية الواحدة (kWh)</td>
-                                  {comparisonOffers.map((o) => {
+                                  {comparisonOffersWithDeltas.map((o) => {
                                     const bm = normalizeOfferBatteries(o);
                                     return (
                                       <td key={`bld-bc-${o.id}`} className="p-2 text-center font-mono text-cyan-300">
@@ -4278,7 +4819,7 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
                                 </tr>
                                 <tr>
                                   <td className="p-2 font-bold text-emerald-300">إجمالي التخزين (kWh)</td>
-                                  {comparisonOffers.map((o) => {
+                                  {comparisonOffersWithDeltas.map((o) => {
                                     const bm = normalizeOfferBatteries(o);
                                     return (
                                       <td key={`bld-bt-${o.id}`} className="p-2 text-center font-mono font-black text-emerald-300">
@@ -4288,15 +4829,76 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
                                   })}
                                 </tr>
                                 <tr>
+                                  <td className="p-2 font-bold text-sky-300">سعر البيع لكل kWp</td>
+                                  {comparisonOffersWithDeltas.map((o) => (
+                                    <td key={`bld-skw-${o.id}`} className="p-2 text-center font-mono text-sky-300">
+                                      {o.sellingPricePerKwIls ? `${formatMoney(o.sellingPricePerKwIls)}/kWp` : '—'}
+                                    </td>
+                                  ))}
+                                </tr>
+                                <tr>
+                                  <td className="p-2 font-bold text-cyan-300">سعر التخزين لكل kWh</td>
+                                  {comparisonOffersWithDeltas.map((o) => (
+                                    <td key={`bld-skwh-${o.id}`} className="p-2 text-center font-mono text-cyan-300">
+                                      {o.batteryKwh > 0
+                                        ? `${formatMoney(o.batterySellingPricePerKwhIls || o.pricePerKwhIls || 0)}/kWh`
+                                        : '—'}
+                                    </td>
+                                  ))}
+                                </tr>
+                                {canViewFinancials && comparisonViewMode === 'management' && (
+                                  <>
+                                    <tr className="bg-[#2457C5]/10">
+                                      <td className="p-2 font-bold text-sky-200">التكلفة الفعلية للنظام</td>
+                                      {comparisonOffersWithDeltas.map((o) => (
+                                        <td key={`bld-cost-${o.id}`} className="p-2 text-center font-mono font-bold text-white">
+                                          {formatMoney(o.totalSystemCostIls || 0)}
+                                        </td>
+                                      ))}
+                                    </tr>
+                                    <tr className="bg-[#2457C5]/10">
+                                      <td className="p-2 font-bold text-sky-200">تكلفة/kWp & تكلفة بطارية/kWh</td>
+                                      {comparisonOffersWithDeltas.map((o) => (
+                                        <td key={`bld-uc-${o.id}`} className="p-2 text-center font-mono text-slate-300 text-[10px]">
+                                          <div>{formatMoney(o.costPerKwIls || 0)}/kWp</div>
+                                          {o.batteryKwh > 0 && (
+                                            <div className="text-cyan-300">{formatMoney(o.batteryCostPerKwhIls || 0)}/kWh</div>
+                                          )}
+                                        </td>
+                                      ))}
+                                    </tr>
+                                    <tr className="bg-[#2457C5]/10">
+                                      <td className="p-2 font-bold text-emerald-300">صافي الربح (هامش % / إضافة %)</td>
+                                      {comparisonOffersWithDeltas.map((o) => (
+                                        <td key={`bld-prof-${o.id}`} className="p-2 text-center font-mono font-bold text-emerald-300">
+                                          <div>{formatMoney(o.profitAmountIls || 0)}</div>
+                                          <div className="text-[10px] text-slate-300">
+                                            هامش {o.profitPercentage ?? 0}% · إضافة {o.markupPercentage ?? 0}%
+                                          </div>
+                                        </td>
+                                      ))}
+                                    </tr>
+                                    <tr className="bg-[#2457C5]/10">
+                                      <td className="p-2 font-bold text-amber-300">الحد الأدنى للبيع & فرق التكلفة عن المرجع</td>
+                                      {comparisonOffersWithDeltas.map((o) => (
+                                        <td key={`bld-min-${o.id}`} className="p-2 text-center font-mono text-[10px]">
+                                          <div className="text-amber-300">أدنى: {formatMoney(o.minSellingPriceIls || 0)}</div>
+                                          <div className="text-slate-300">
+                                            فرق التكلفة:{' '}
+                                            {(o.costDeltaVsBaselineIls || 0) === 0
+                                              ? 'مرجع (0)'
+                                              : `${(o.costDeltaVsBaselineIls || 0) > 0 ? '+' : ''}${formatMoney(o.costDeltaVsBaselineIls || 0)}`}
+                                          </div>
+                                        </td>
+                                      ))}
+                                    </tr>
+                                  </>
+                                )}
+                                <tr>
                                   <td className="p-2 font-bold text-amber-400">السعر النهائي للعميل</td>
-                                  {comparisonOffers.map((o) => (
+                                  {comparisonOffersWithDeltas.map((o) => (
                                     <td key={`bld-fp-${o.id}`} className="p-2 text-center font-mono font-black text-amber-300">
                                       {formatMoney(o.finalPriceIls)}
-                                      {o.batteryKwh > 0 && (
-                                        <div className="text-[10px] font-normal text-cyan-300">
-                                          {formatMoney(o.pricePerKwhIls || Math.round(o.finalPriceIls / o.batteryKwh))}/kWh
-                                        </div>
-                                      )}
                                     </td>
                                   ))}
                                 </tr>
@@ -4347,6 +4949,41 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
 
                 {expandedPanels.finance && (
                   <div className="p-4 border-t border-slate-800 space-y-4">
+                    {/* Quick Tools Bar: Installation Calculator, Pricing Simulator, Rule Source */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-950/75 border border-slate-800 rounded-xl p-2.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-[11px] font-bold text-slate-300">القاعدة المطبقة:</span>
+                        <span className="px-2 py-0.5 rounded-lg bg-[#2457C5]/20 border border-[#2457C5]/45 text-sky-200 font-bold text-[10px]">
+                          {PRICING_RULE_SOURCE_LABELS[appliedPricingRuleSource]?.ar || 'الافتراضي للشركة'}
+                        </span>
+                        {customerPricingTier && (
+                          <span className="px-2 py-0.5 rounded-lg bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 font-bold text-[10px]">
+                            فئة العميل: {customerPricingTier}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setInstallCalcOpen(true)}
+                          className="min-h-[32px] px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-sky-300 font-bold text-[11px] flex items-center gap-1"
+                        >
+                          <Calculator className="w-3.5 h-3.5" />
+                          <span>حاسبة التركيب</span>
+                        </button>
+                        {canViewFinancials && (
+                          <button
+                            type="button"
+                            onClick={() => setSimulatorOpen(true)}
+                            className="min-h-[32px] px-2.5 py-1 rounded-lg bg-[#2457C5] hover:bg-[#1D46A3] text-white font-bold text-[11px] flex items-center gap-1"
+                          >
+                            <SlidersHorizontal className="w-3.5 h-3.5" />
+                            <span>محاكي التسعير</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
                     {/* Tax & General Discount */}
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <div>
@@ -4472,181 +5109,318 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
                       </div>
                     </div>
 
-                    {/* Role-Gated Internal Costing & Margin Controls */}
-                    {canViewFinancials && !isComparisonOffer && (
-                      <div className="bg-slate-950 border border-slate-800 rounded-xl p-3.5 space-y-3">
+                    {/* Role-Gated Internal Costing, 7-Stage Breakdown, Margin vs Markup & Compliance */}
+                    {canViewFinancials && (
+                      <div className="bg-slate-950 border border-[#2457C5]/35 rounded-xl p-3.5 space-y-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="font-bold text-slate-200 flex items-center gap-1.5">
-                            <Lock className="w-3.5 h-3.5 text-amber-400" />
+                            <Lock className="w-3.5 h-3.5 text-[#2457C5]" />
                             <span>إعدادات التكلفة والربح المستهدف (للإدارة فقط)</span>
                           </span>
-                          <div className="inline-flex bg-slate-900 border border-slate-700 rounded-lg p-0.5 gap-0.5">
-                            <button
-                              type="button"
-                              onClick={() => setPricingMode('sell_prices')}
-                              className={`px-2.5 py-1 rounded text-[11px] font-bold transition ${
-                                pricingMode === 'sell_prices'
-                                  ? 'bg-amber-500 text-slate-950'
-                                  : 'text-slate-300 hover:text-white'
-                              }`}
-                            >
-                              أسعار بيع البنود
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setPricingMode('cost_plus')}
-                              className={`px-2.5 py-1 rounded text-[11px] font-bold transition ${
-                                pricingMode === 'cost_plus'
-                                  ? 'bg-amber-500 text-slate-950'
-                                  : 'text-slate-300 hover:text-white'
-                              }`}
-                            >
-                              التكلفة + الربح
-                            </button>
+                          <div className="flex flex-wrap items-center gap-2">
+                            {!isComparisonOffer && (
+                              <div className="inline-flex bg-slate-900 border border-slate-700 rounded-lg p-0.5 gap-0.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setPricingMode('sell_prices')}
+                                  className={`px-2.5 py-1 rounded text-[11px] font-bold transition ${
+                                    pricingMode === 'sell_prices'
+                                      ? 'bg-[#2457C5] text-white'
+                                      : 'text-slate-300 hover:text-white'
+                                  }`}
+                                >
+                                  أسعار بيع البنود
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setPricingMode('cost_plus')}
+                                  className={`px-2.5 py-1 rounded text-[11px] font-bold transition ${
+                                    pricingMode === 'cost_plus'
+                                      ? 'bg-[#2457C5] text-white'
+                                      : 'text-slate-300 hover:text-white'
+                                  }`}
+                                >
+                                  التكلفة + الربح
+                                </button>
+                              </div>
+                            )}
+
+                            {/* Margin vs Markup Selector */}
+                            <div className="inline-flex bg-slate-900 border border-slate-700 rounded-lg p-0.5 gap-0.5">
+                              <button
+                                type="button"
+                                disabled={!rolePricingPerms.canChangePricingMethod}
+                                onClick={() => handleApplyProfitPercent(targetProfitPercent, 'margin')}
+                                className={`px-2 py-1 rounded text-[10px] font-bold transition ${
+                                  pricingMethod === 'margin'
+                                    ? 'bg-emerald-600 text-white'
+                                    : 'text-slate-300 hover:text-white disabled:opacity-45'
+                                }`}
+                              >
+                                Margin (هامش)
+                              </button>
+                              <button
+                                type="button"
+                                disabled={!rolePricingPerms.canChangePricingMethod}
+                                onClick={() => handleApplyProfitPercent(targetProfitPercent, 'markup')}
+                                className={`px-2 py-1 rounded text-[10px] font-bold transition ${
+                                  pricingMethod === 'markup'
+                                    ? 'bg-emerald-600 text-white'
+                                    : 'text-slate-300 hover:text-white disabled:opacity-45'
+                                }`}
+                              >
+                                Markup (إضافة)
+                              </button>
+                            </div>
                           </div>
                         </div>
 
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                          <div>
-                            <label className="block text-[11px] text-slate-400 mb-1">الحديد والتركيب ({currencySymbol})</label>
-                            <input
-                              type="number"
-                              min={0}
-                              step="any"
-                              value={Number(convertFromIls(steelCost).toFixed(2))}
-                              onChange={(e) =>
-                                setSteelCost(convertToIls(Math.max(0, Number(e.target.value) || 0)))
-                              }
-                              className="w-full min-h-[36px] bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1 text-white font-mono tabular-nums"
-                            />
+                        {!isComparisonOffer && (
+                          <>
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                              <div>
+                                <label className="block text-[11px] text-slate-400 mb-1">الحديد والتركيب ({currencySymbol})</label>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  step="any"
+                                  value={Number(convertFromIls(steelCost).toFixed(2))}
+                                  onChange={(e) =>
+                                    setSteelCost(convertToIls(Math.max(0, Number(e.target.value) || 0)))
+                                  }
+                                  className="w-full min-h-[36px] bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1 text-white font-mono tabular-nums"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[11px] text-slate-400 mb-1">القواطع والحماية ({currencySymbol})</label>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  step="any"
+                                  value={Number(convertFromIls(breakersCost).toFixed(2))}
+                                  onChange={(e) =>
+                                    setBreakersCost(convertToIls(Math.max(0, Number(e.target.value) || 0)))
+                                  }
+                                  className="w-full min-h-[36px] bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1 text-white font-mono tabular-nums"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[11px] text-slate-400 mb-1">تكاليف إضافية ({currencySymbol})</label>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  step="any"
+                                  value={Number(convertFromIls(extraCosts).toFixed(2))}
+                                  onChange={(e) =>
+                                    setExtraCosts(convertToIls(Math.max(0, Number(e.target.value) || 0)))
+                                  }
+                                  className="w-full min-h-[36px] bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1 text-white font-mono tabular-nums"
+                                />
+                              </div>
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-slate-800/80">
+                              <div>
+                                <label className="block text-[11px] text-emerald-300 font-bold mb-1">
+                                  الربح المستهدف ({currencySymbol})
+                                </label>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  step="any"
+                                  value={Number(
+                                    convertFromIls(
+                                      pricingMode === 'cost_plus' ? profitCost : Math.max(0, builderActualProfit)
+                                    ).toFixed(2)
+                                  )}
+                                  onChange={(e) => {
+                                    setPricingMode('cost_plus');
+                                    setAppliedPricingRuleSource('manual_override');
+                                    setProfitCost(convertToIls(Math.max(0, Number(e.target.value) || 0)));
+                                  }}
+                                  className="w-full min-h-[38px] bg-slate-900 border border-emerald-500/45 rounded-lg px-2.5 py-1 text-emerald-300 font-mono font-bold tabular-nums"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[11px] text-slate-300 mb-1">
+                                  نسبة {pricingMethod === 'markup' ? 'الإضافة (Markup %)' : 'الهامش (Margin %)'}
+                                </label>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={95}
+                                  step="0.5"
+                                  value={targetProfitPercent}
+                                  onChange={(e) => handleApplyProfitPercent(Number(e.target.value) || 0)}
+                                  className="w-full min-h-[38px] bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1 text-white font-mono tabular-nums"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[11px] text-amber-400 font-bold mb-1">
+                                  السعر النهائي للعميل ({currencySymbol})
+                                </label>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  step="any"
+                                  value={Number(convertFromIls(activeBuilderFinancials.finalTotal).toFixed(2))}
+                                  onChange={(e) => handleDirectFinalPriceChange(Number(e.target.value) || 0)}
+                                  className="w-full min-h-[38px] bg-amber-500/10 border border-amber-500/60 rounded-lg px-2.5 py-1 text-amber-300 font-mono font-black tabular-nums"
+                                />
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-[11px] text-slate-400">تطبيق سريع:</span>
+                              {[12, 15, 20, 25, 30].map((pct) => (
+                                <button
+                                  key={pct}
+                                  type="button"
+                                  onClick={() => handleApplyProfitPercent(pct)}
+                                  className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-emerald-300 font-mono text-[11px] font-bold"
+                                >
+                                  {pct}%
+                                </button>
+                              ))}
+                              <button
+                                type="button"
+                                onClick={() => handleApplyProfitPreset(10000)}
+                                className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-emerald-500/40 text-emerald-300 text-[11px] font-bold"
+                              >
+                                كاش (10k)
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleApplyProfitPreset(15000)}
+                                className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-amber-500/40 text-amber-300 text-[11px] font-bold"
+                              >
+                                شيكات (15k)
+                              </button>
+                            </div>
+                          </>
+                        )}
+
+                        {/* 7-Stage Pricing Matrix */}
+                        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-1.5 pt-2 border-t border-slate-800 text-[10px] font-mono tabular-nums">
+                          <div className="bg-slate-900 border border-slate-800 rounded-lg p-2">
+                            <span className="text-slate-400 font-sans block">1. التكلفة الفعلية</span>
+                            <strong className="text-white">{formatMoney(sevenStagePricing.actualCostIls)}</strong>
                           </div>
-                          <div>
-                            <label className="block text-[11px] text-slate-400 mb-1">القواطع والحماية ({currencySymbol})</label>
-                            <input
-                              type="number"
-                              min={0}
-                              step="any"
-                              value={Number(convertFromIls(breakersCost).toFixed(2))}
-                              onChange={(e) =>
-                                setBreakersCost(convertToIls(Math.max(0, Number(e.target.value) || 0)))
-                              }
-                              className="w-full min-h-[36px] bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1 text-white font-mono tabular-nums"
-                            />
+                          <div className="bg-slate-900 border border-slate-800 rounded-lg p-2">
+                            <span className="text-slate-400 font-sans block">2. الربح الصافي</span>
+                            <strong className="text-emerald-300">
+                              {formatMoney(sevenStagePricing.actualProfitIls)}
+                            </strong>
                           </div>
-                          <div>
-                            <label className="block text-[11px] text-slate-400 mb-1">تكاليف إضافية ({currencySymbol})</label>
-                            <input
-                              type="number"
-                              min={0}
-                              step="any"
-                              value={Number(convertFromIls(extraCosts).toFixed(2))}
-                              onChange={(e) =>
-                                setExtraCosts(convertToIls(Math.max(0, Number(e.target.value) || 0)))
-                              }
-                              className="w-full min-h-[36px] bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1 text-white font-mono tabular-nums"
-                            />
+                          <div className="bg-slate-900 border border-slate-800 rounded-lg p-2">
+                            <span className="text-slate-400 font-sans block">3. قبل الخصم</span>
+                            <strong className="text-slate-200">{formatMoney(sevenStagePricing.sellingBeforeDiscountIls)}</strong>
+                          </div>
+                          <div className="bg-slate-900 border border-slate-800 rounded-lg p-2">
+                            <span className="text-slate-400 font-sans block">4. الخصم</span>
+                            <strong className="text-rose-300">{formatMoney(sevenStagePricing.discountIls)}</strong>
+                          </div>
+                          <div className="bg-slate-900 border border-slate-800 rounded-lg p-2">
+                            <span className="text-slate-400 font-sans block">5. صافي بعد الخصم</span>
+                            <strong className="text-sky-300">{formatMoney(sevenStagePricing.sellingAfterDiscountIls)}</strong>
+                          </div>
+                          <div className="bg-slate-900 border border-slate-800 rounded-lg p-2">
+                            <span className="text-slate-400 font-sans block">6. الضريبة</span>
+                            <strong className="text-slate-300">{formatMoney(sevenStagePricing.taxIls)}</strong>
+                          </div>
+                          <div className="bg-[#2457C5]/15 border border-[#2457C5]/40 rounded-lg p-2">
+                            <span className="text-sky-200 font-sans block">7. المبلغ للعميل</span>
+                            <strong className="text-amber-300">{formatMoney(sevenStagePricing.finalCustomerAmountIls)}</strong>
                           </div>
                         </div>
 
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-slate-800/80">
-                          <div>
-                            <label className="block text-[11px] text-emerald-300 font-bold mb-1">
-                              الربح المستهدف ({currencySymbol})
-                            </label>
-                            <input
-                              type="number"
-                              min={0}
-                              step="any"
-                              value={Number(
-                                convertFromIls(
-                                  pricingMode === 'cost_plus' ? profitCost : Math.max(0, builderActualProfit)
-                                ).toFixed(2)
-                              )}
-                              onChange={(e) => {
-                                setPricingMode('cost_plus');
-                                setProfitCost(convertToIls(Math.max(0, Number(e.target.value) || 0)));
-                              }}
-                              className="w-full min-h-[38px] bg-slate-900 border border-emerald-500/45 rounded-lg px-2.5 py-1 text-emerald-300 font-mono font-bold tabular-nums"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[11px] text-slate-300 mb-1">نسبة الربح (%)</label>
-                            <input
-                              type="number"
-                              min={0}
-                              step="0.5"
-                              value={
-                                pricingMode === 'cost_plus'
-                                  ? builderMarkupPercent
-                                  : builderProjectCost > 0
-                                    ? Number(((builderActualProfit / builderProjectCost) * 100).toFixed(1))
-                                    : 0
-                              }
-                              onChange={(e) => handleApplyProfitPercent(Number(e.target.value) || 0)}
-                              className="w-full min-h-[38px] bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1 text-white font-mono tabular-nums"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[11px] text-amber-400 font-bold mb-1">
-                              السعر النهائي للعميل ({currencySymbol})
-                            </label>
-                            <input
-                              type="number"
-                              min={0}
-                              step="any"
-                              value={Number(convertFromIls(activeBuilderFinancials.finalTotal).toFixed(2))}
-                              onChange={(e) => handleDirectFinalPriceChange(Number(e.target.value) || 0)}
-                              className="w-full min-h-[38px] bg-amber-500/10 border border-amber-500/60 rounded-lg px-2.5 py-1 text-amber-300 font-mono font-black tabular-nums"
-                            />
-                          </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-300">
+                          <span>
+                            الهامش الفعلي: <strong className={marginToneClass}>{builderProfitMargin}%</strong> ·
+                            نسبة الإضافة: <strong className="text-sky-300">{builderMarkupPercent}%</strong>
+                          </span>
+                          <span>
+                            الحد الأدنى المعتمد للبيع:{' '}
+                            <strong className="text-amber-300">
+                              {formatMoney(builderPricingCompliance.minSellingPriceIls)}
+                            </strong>
+                          </span>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Pricing Compliance & Approval Workflow Banner */}
+                    {builderPricingCompliance.requiresApproval && (
+                      <div
+                        className={`rounded-xl p-3.5 border space-y-2.5 ${
+                          approvalStatus === 'approved'
+                            ? 'bg-emerald-950/35 border-emerald-500/45'
+                            : 'bg-rose-950/35 border-rose-500/45'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span
+                            className={`font-black flex items-center gap-1.5 ${
+                              approvalStatus === 'approved' ? 'text-emerald-300' : 'text-rose-300'
+                            }`}
+                          >
+                            <ShieldAlert className="w-4 h-4 shrink-0" />
+                            <span>
+                              {approvalStatus === 'approved'
+                                ? `استثناء تسعير معتمد إدارياً${approvedByState ? ` (${approvedByState})` : ''}`
+                                : 'تنبيه التزام التسعير — يتطلب موافقة الإدارة'}
+                            </span>
+                          </span>
+                          {quoteStatus === 'awaiting_approval' && (
+                            <span className="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-amber-300 text-[10px] font-bold">
+                              بانتظار موافقة الإدارة
+                            </span>
+                          )}
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="text-[11px] text-slate-400">تطبيق سريع:</span>
-                          {[12, 15, 20, 25, 30].map((pct) => (
-                            <button
-                              key={pct}
-                              type="button"
-                              onClick={() => handleApplyProfitPercent(pct)}
-                              className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-emerald-300 font-mono text-[11px] font-bold"
-                            >
-                              +{pct}%
-                            </button>
+                        <ul className="list-disc pr-5 text-[11px] text-rose-200 space-y-0.5">
+                          {builderPricingCompliance.violations.map((v, idx) => (
+                            <li key={`${v.code}-${idx}`}>{v.messageAr}</li>
                           ))}
-                          <button
-                            type="button"
-                            onClick={() => handleApplyProfitPreset(10000)}
-                            className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-emerald-500/40 text-emerald-300 text-[11px] font-bold"
-                          >
-                            كاش (10k)
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleApplyProfitPreset(15000)}
-                            className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-amber-500/40 text-amber-300 text-[11px] font-bold"
-                          >
-                            شيكات (15k)
-                          </button>
-                        </div>
+                        </ul>
 
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-slate-800 text-[11px]">
-                          <div className="bg-slate-900 border border-slate-800 rounded-lg p-2">
-                            <span className="text-slate-400 block">الألواح</span>
-                            <strong className="text-white font-mono tabular-nums">{formatMoney(activeAdminCosting.panelsPrice)}</strong>
+                        {approvalStatus !== 'approved' && (
+                          <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                            <input
+                              type="text"
+                              value={approvalReasonDraft}
+                              onChange={(e) => setApprovalReasonDraft(e.target.value)}
+                              placeholder="سبب الاستثناء أو مبرر السعر المقترح..."
+                              className="flex-1 min-h-[36px] bg-slate-950 border border-slate-700 rounded-lg px-3 py-1 text-white"
+                            />
+                            {!rolePricingPerms.canApproveExceptions ? (
+                              <button
+                                type="button"
+                                onClick={handleRequestPricingApproval}
+                                className="min-h-[36px] px-3.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-black whitespace-nowrap"
+                              >
+                                إرسال لطلب موافقة الإدارة
+                              </button>
+                            ) : (
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleGrantOrRejectPricingApproval('approve')}
+                                  className="min-h-[36px] px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-black whitespace-nowrap"
+                                >
+                                  اعتماد الاستثناء
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleGrantOrRejectPricingApproval('reject')}
+                                  className="min-h-[36px] px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-bold whitespace-nowrap"
+                                >
+                                  رفض
+                                </button>
+                              </div>
+                            )}
                           </div>
-                          <div className="bg-slate-900 border border-slate-800 rounded-lg p-2">
-                            <span className="text-slate-400 block">الانفيرتر</span>
-                            <strong className="text-white font-mono tabular-nums">{formatMoney(activeAdminCosting.inverterPrice)}</strong>
-                          </div>
-                          <div className="bg-slate-900 border border-slate-800 rounded-lg p-2">
-                            <span className="text-slate-400 block">البطاريات</span>
-                            <strong className="text-white font-mono tabular-nums">{formatMoney(activeAdminCosting.batteriesPrice)}</strong>
-                          </div>
-                          <div className="bg-slate-900 border border-slate-800 rounded-lg p-2">
-                            <span className="text-slate-400 block">التكلفة الكلية</span>
-                            <strong className="text-sky-300 font-mono tabular-nums">{formatMoney(builderProjectCost)}</strong>
-                          </div>
-                        </div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -5742,6 +6516,70 @@ export const QuotationBuilderView: React.FC<QuotationBuilderViewProps> = ({
           vatRate={vatRate}
         />
       </div>
+
+      {/* Pricing Scenario Simulator Modal (Non-mutating until Applied) */}
+      <PricingSimulatorModal
+        open={simulatorOpen}
+        actualCostIls={sevenStagePricing.actualCostIls}
+        discountIls={sevenStagePricing.discountIls}
+        taxMode={taxMode}
+        vatRatePercent={vatRate}
+        currentMethod={pricingMethod}
+        currentTargetPercent={targetProfitPercent}
+        canChangePricingMethod={rolePricingPerms.canChangePricingMethod}
+        formatMoney={formatMoney}
+        onClose={() => setSimulatorOpen(false)}
+        onApplyScenario={({ method, targetPercent }) => {
+          handleApplyProfitPercent(targetPercent, method);
+          showToast(
+            `تم تطبيق سيناريو ${method === 'margin' ? 'الهامش' : 'الإضافة'} (${targetPercent}%) على العرض.`
+          );
+        }}
+      />
+
+      {/* Configurable Installation & Labor Cost Calculator Modal */}
+      <InstallationCalcModal
+        open={installCalcOpen}
+        rules={companyPricingCfg.installationRules}
+        initialInput={{
+          inverterKw: currentSystemSummary.inverterPowerKw || currentSystemSummary.totalKwp || 10,
+          panelCount: currentSystemSummary.panelCount || 0,
+          batteryCount: currentSystemSummary.batteryCount || 0,
+        }}
+        formatMoney={formatMoney}
+        onClose={() => setInstallCalcOpen(false)}
+        onApplyEstimate={(estimate) => {
+          setExtraCharges((prev) => ({
+            ...prev,
+            installation: estimate.installationLaborTotalIls,
+            transport: estimate.transportCostIls,
+            other: estimate.cablesCostIls,
+          }));
+          showToast(
+            `تم تطبيق حاسبة التركيب: تركيب ${formatMoney(estimate.installationLaborTotalIls)} · كوابل ${formatMoney(estimate.cablesCostIls)} · نقل ${formatMoney(estimate.transportCostIls)}.`
+          );
+        }}
+      />
+
+      {/* Customer ROI, Savings & Payback Report Modal */}
+      <CustomerRoiReportModal
+        open={roiModalOpen}
+        quotationNumber={quotationNumber}
+        clientName={clientName || 'العميل'}
+        clientAddress={clientAddress}
+        systemKwp={currentSystemSummary.totalKwp || 0}
+        batteryTotalKwh={currentSystemSummary.totalBatteryKwh || 0}
+        systemPriceIls={activeBuilderFinancials.finalTotal || 0}
+        defaultTariffIls={kwhTariffIls}
+        initialAssumptions={roiAssumptions}
+        settings={settings}
+        formatMoney={formatMoney}
+        onClose={() => setRoiModalOpen(false)}
+        onSaveAssumptions={(nextAssumptions) => {
+          setRoiAssumptions(nextAssumptions);
+          showToast('تم حفظ فرضيات تقرير العائد على الاستثمار (ROI) في العرض.');
+        }}
+      />
     </div>
   );
 };

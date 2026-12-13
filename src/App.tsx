@@ -558,6 +558,7 @@ function AppContent() {
   const [accountingSubTab, setAccountingSubTab] = useState<AccountingSubTab>('ledger');
   const [solarSubTab, setSolarSubTab] = useState<SolarSubTab>('systems');
   const [reportsSubTab, setReportsSubTab] = useState<ReportsSubTab>('reports');
+  const [focusQuotationId, setFocusQuotationId] = useState<string | null>(null);
   const [inventoryOnlyLowStock, setInventoryOnlyLowStock] = useState(false);
   const [inventorySupplierFilter, setInventorySupplierFilter] = useState<string>('all');
   const [inventoryPreselectSupplierForAdd, setInventoryPreselectSupplierForAdd] = useState<string | null>(null);
@@ -3797,6 +3798,9 @@ function AppContent() {
                         incomingQuotationDraft={pendingQuotationDraft}
                         onClearQuotationDraft={() => setPendingQuotationDraft(null)}
                         energySettings={energySettings}
+                        onAppendAuditLog={(entry) => appendAuditLogs([entry])}
+                        initialFocusQuoteId={focusQuotationId}
+                        onClearFocusQuoteId={() => setFocusQuotationId(null)}
                       />
                     )}
                     {activeTab === 'suppliers' && (
@@ -3956,6 +3960,7 @@ function AppContent() {
                         partnerMovements={partnerMovements}
                         journalEntries={journalEntries}
                         products={products}
+                        clients={clients}
                         checks={checks}
                         currencies={currencies}
                         savedContracts={savedContracts}
@@ -3966,6 +3971,10 @@ function AppContent() {
                         onDeletePartner={handleDeletePartner}
                         onAddPartnerMovement={handleAddPartnerMovement}
                         onDeletePartnerMovement={handleDeletePartnerMovement}
+                        onOpenQuotation={(quotationId) => {
+                          setFocusQuotationId(quotationId);
+                          navigateToTab('quote-builder');
+                        }}
                         initialSubTab={reportsSubTab}
                         navNonce={navNonce}
                       />

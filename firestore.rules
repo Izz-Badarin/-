@@ -154,7 +154,8 @@ service cloud.firestore {
           'allowUncappedInputs', 'showPriceWarnings', 'showEngineeringWarnings',
           'convertDisplayByRate', 'theme', 'suppliersDirectory', 'customWaTemplates',
           'expiryAlertWindowDays', 'waScheduleConfig', 'waReminderLogs',
-          'readAlertIds', 'dismissedAlertIds', 'publicSiteConfig', 'updatedBy',
+          'readAlertIds', 'dismissedAlertIds', 'publicSiteConfig', 'pricingConfig',
+          'pricingPermissions', 'installationCalcRules', 'updatedBy',
           'createdAt', 'updatedAt'
         ])
         && d.workspaceId == 'rawafid-main'
@@ -282,11 +283,12 @@ service cloud.firestore {
           'quantityDelta', 'supplierName', 'reason', 'performedBy', 'performedByName',
           'performedByRole', 'timestampIso', 'status', 'updatedBy', 'createdAt', 'updatedAt'
         ])
-        && d.entityType in ['product', 'price', 'inventory', 'supplier', 'user', 'security']
+        && d.entityType in ['product', 'price', 'inventory', 'supplier', 'user', 'security', 'quotation']
         && d.operationType in [
           'create', 'update', 'delete', 'archive', 'price_change', 'stock_added',
           'stock_deducted', 'stock_reserved', 'reservation_released', 'stock_reset',
-          'excel_import', 'role_change', 'permission_denied', 'validation_failed'
+          'excel_import', 'role_change', 'permission_denied', 'validation_failed',
+          'pricing_override', 'approval_requested', 'approval_granted', 'approval_rejected'
         ]
         && isNonEmptyStr(d.entityId, 160)
         && isNonEmptyStr(d.entityName, 260)

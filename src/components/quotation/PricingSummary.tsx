@@ -8,6 +8,8 @@ import {
   resolveQuotationFinancials,
 } from '../../services/quotationWorkflow';
 import { useAuth } from '../../contexts/AuthContext';
+import { useAppSettings } from '../../contexts/SettingsContext';
+import { getRolePricingPermissions } from '../../services/pricingEngine';
 
 interface PricingSummaryProps {
   quotation: SavedQuotation;
@@ -23,7 +25,8 @@ export const PricingSummary: React.FC<PricingSummaryProps> = ({
   vatRate = 16,
 }) => {
   const { profile } = useAuth();
-  const canViewFinancials = profile?.role !== 'viewer' && profile?.role !== 'user';
+  const { settings } = useAppSettings();
+  const canViewFinancials = getRolePricingPermissions(profile?.role, settings).canViewCostsAndProfit;
   const adminCosting = computeQuotationInternalCosting(quotation, products, vatRate);
   const resolvedFinancials = resolveQuotationFinancials(quotation, vatRate);
   const offers = (quotation.comparisonOffers || []).map((o) =>

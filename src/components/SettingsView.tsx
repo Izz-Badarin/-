@@ -1,5 +1,15 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { BackupRestoreScope, EnergySettings, ErpBackupSnapshot, OfficialCurrencyCode } from '../types';
+import {
+  BackupRestoreScope,
+  CompanyPricingSettings,
+  CustomerPricingTier,
+  EnergySettings,
+  ErpBackupSnapshot,
+  OfficialCurrencyCode,
+  PricingCategoryKey,
+  PricingMethod,
+  UserRole,
+} from '../types';
 import { useAppSettings } from '../contexts/SettingsContext';
 import { useAuth } from '../contexts/AuthContext';
 import { CURRENCY_META } from '../utils/settings';
@@ -8,6 +18,10 @@ import { RawafidLogo, OFFICIAL_LOGO_PATH } from './RawafidLogo';
 import { DEFAULT_PUBLIC_OFFICES } from '../services/publicCatalogSync';
 import { EnergySettingsPanel } from './EnergySettingsPanel';
 import { DEFAULT_ENERGY_SETTINGS } from '../services/energySettingsService';
+import {
+  DEFAULT_COMPANY_PRICING_SETTINGS,
+  getEffectiveCompanyPricingSettings,
+} from '../services/pricingEngine';
 import {
   Settings,
   Building2,
@@ -1196,6 +1210,521 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             }
           />
         </div>
+
+        {/* 4.6 Advanced Solar Pricing Engine, Rules & Permissions */}
+        {(() => {
+          const pricingCfg = getEffectiveCompanyPricingSettings(settings);
+          const updatePricingCfg = (patch: Partial<CompanyPricingSettings>) => {
+            const nextCfg: CompanyPricingSettings = {
+              ...pricingCfg,
+              ...patch,
+            };
+            updateSettings({
+              pricingConfig: nextCfg,
+              pricingPermissions: nextCfg.rolePermissions,
+              installationCalcRules: nextCfg.installationRules,
+            });
+          };
+
+          const categoryLabels: Record<PricingCategoryKey, string> = {
+            panels: 'الألواح الشمسية',
+            inverters: 'العواكس (Inverters)',
+            batteries: 'البطاريات والتخزين',
+            breakers: 'القواطع والحماية',
+            cables: 'الكابلات والتمديدات',
+            mounting: 'هياكل التثبيت والحديد',
+            installation: 'أجور التركيب',
+            labor: 'العمالة الفنية',
+            accessories: 'الملحقات والإكسسوارات',
+            packages: 'الأنظمة الجاهزة',
+            wind: 'طاقة الرياح',
+          };
+
+          const tierLabels: Record<CustomerPricingTier, string> = {
+            retail: 'عميل فردي / تجزئة',
+            contractor: 'مقاول / فني شريك',
+            wholesale: 'جملة / تاجر',
+            large_project: 'مشاريع كبرى',
+            repeat: 'عميل متكرر',
+          };
+
+          const editableRoles: Array<{ role: UserRole; label: string }> = [
+            { role: 'admin', label: 'مدير النظام (Admin)' },
+            { role: 'editor', label: 'محرر / مبيعات (Editor)' },
+            { role: 'viewer', label: 'مشاهد فقط (Viewer)' },
+            { role: 'user', label: 'مستخدم قياسي (User)' },
+          ];
+
+          return (
+            <div className="lg:col-span-2 bg-slate-900/90 rounded-2xl p-6 border border-slate-800 shadow-lg space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-3">
+                <div>
+                  <h3 className="text-base font-bold text-white flex items-center gap-2">
+                    <Sliders className="w-5 h-5 text-amber-400" />
+                    إعدادات محرك التسعير المتقدم وقواعد الربح والصلاحيات
+                  </h3>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    يضبط طريقة احتساب الربح (هامش الربح من البيع أو الزيادة على التكلفة)، قواعد الفئات، خصومات الشرائح، حاسبة التركيب، وصلاحيات الأدوار.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    updatePricingCfg(DEFAULT_COMPANY_PRICING_SETTINGS);
+                    showNotice('تمت استعادة قواعد التسعير الافتراضية بنجاح.');
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold border border-slate-700 self-start"
+                >
+                  استعادة افتراضيات التسعير
+                </button>
+              </div>
+
+              {/* Global Default Method & Margins */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-3 space-y-1.5">
+                  <label className="block font-bold text-slate-300">طريقة التسعير الافتراضية</label>
+                  <select
+                    value={pricingCfg.defaultMethod}
+                    onChange={(e) =>
+                      updatePricingCfg({ defaultMethod: e.target.value as PricingMethod })
+                    }
+                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-white font-semibold"
+                  >
+                    <option value="margin">هامش الربح من سعر البيع (Gross Margin)</option>
+                    <option value="markup">نسبة الزيادة على التكلفة (Markup on Cost)</option>
+                  </select>
+                </div>
+                <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-3 space-y-1.5">
+                  <label className="block font-bold text-slate-300">نسبة الهامش الافتراضية (%)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={95}
+                    step="0.5"
+                    value={pricingCfg.defaultMarginPercent}
+                    onChange={(e) =>
+                      updatePricingCfg({ defaultMarginPercent: Math.max(0, Number(e.target.value) || 0) })
+                    }
+                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-white font-mono"
+                  />
+                </div>
+                <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-3 space-y-1.5">
+                  <label className="block font-bold text-slate-300">نسبة الزيادة الافتراضية Markup (%)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={300}
+                    step="0.5"
+                    value={pricingCfg.defaultMarkupPercent}
+                    onChange={(e) =>
+                      updatePricingCfg({ defaultMarkupPercent: Math.max(0, Number(e.target.value) || 0) })
+                    }
+                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-white font-mono"
+                  />
+                </div>
+                <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-3 space-y-1.5">
+                  <label className="block font-bold text-amber-300">الحد الأدنى المسموح للهامش (%)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={90}
+                    step="0.5"
+                    value={pricingCfg.minAllowedMarginPercent}
+                    onChange={(e) =>
+                      updatePricingCfg({ minAllowedMarginPercent: Math.max(0, Number(e.target.value) || 0) })
+                    }
+                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-amber-300 font-mono font-bold"
+                  />
+                </div>
+              </div>
+
+              {/* Category Pricing Rules */}
+              <div className="space-y-2 text-xs">
+                <h4 className="font-bold text-white">قواعد التسعير حسب فئة الصنف / الخدمة</h4>
+                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2.5">
+                  {(Object.keys(categoryLabels) as PricingCategoryKey[]).map((catKey) => {
+                    const rule = pricingCfg.categoryRules[catKey] || {
+                      method: pricingCfg.defaultMethod,
+                      percent: pricingCfg.defaultMarginPercent,
+                      minMarginPercent: pricingCfg.minAllowedMarginPercent,
+                    };
+                    return (
+                      <div
+                        key={catKey}
+                        className="bg-slate-950/60 border border-slate-800 rounded-xl p-2.5 space-y-2"
+                      >
+                        <div className="font-bold text-slate-200">{categoryLabels[catKey]}</div>
+                        <div className="grid grid-cols-3 gap-1.5">
+                          <select
+                            value={rule.method || pricingCfg.defaultMethod}
+                            onChange={(e) =>
+                              updatePricingCfg({
+                                categoryRules: {
+                                  ...pricingCfg.categoryRules,
+                                  [catKey]: { ...rule, method: e.target.value as PricingMethod },
+                                },
+                              })
+                            }
+                            className="bg-slate-900 border border-slate-700 rounded-lg px-1.5 py-1 text-[11px] text-white"
+                          >
+                            <option value="margin">Margin</option>
+                            <option value="markup">Markup</option>
+                          </select>
+                          <input
+                            type="number"
+                            min={0}
+                            step="0.5"
+                            value={rule.percent}
+                            title="النسبة المستهدفة %"
+                            onChange={(e) =>
+                              updatePricingCfg({
+                                categoryRules: {
+                                  ...pricingCfg.categoryRules,
+                                  [catKey]: { ...rule, percent: Math.max(0, Number(e.target.value) || 0) },
+                                },
+                              })
+                            }
+                            className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-emerald-300 font-mono"
+                          />
+                          <input
+                            type="number"
+                            min={0}
+                            step="0.5"
+                            value={rule.minMarginPercent ?? pricingCfg.minAllowedMarginPercent}
+                            title="الحد الأدنى %"
+                            onChange={(e) =>
+                              updatePricingCfg({
+                                categoryRules: {
+                                  ...pricingCfg.categoryRules,
+                                  [catKey]: {
+                                    ...rule,
+                                    minMarginPercent: Math.max(0, Number(e.target.value) || 0),
+                                  },
+                                },
+                              })
+                            }
+                            className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-amber-300 font-mono"
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Customer Tier Discounts & Installation Rules */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
+                <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-4 space-y-2.5">
+                  <h4 className="font-bold text-white">خصومات شرائح العملاء (%)</h4>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    {(Object.keys(tierLabels) as CustomerPricingTier[]).map((tierKey) => (
+                      <div key={tierKey}>
+                        <label className="block text-[11px] text-slate-400 mb-1">
+                          {tierLabels[tierKey]}
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={60}
+                          step="0.5"
+                          value={pricingCfg.customerTierDiscounts[tierKey] ?? 0}
+                          onChange={(e) =>
+                            updatePricingCfg({
+                              customerTierDiscounts: {
+                                ...pricingCfg.customerTierDiscounts,
+                                [tierKey]: Math.max(0, Number(e.target.value) || 0),
+                              },
+                            })
+                          }
+                          className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white font-mono"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-4 space-y-2.5">
+                  <h4 className="font-bold text-white">معادلات حاسبة تكلفة التركيب والموقع (₪)</h4>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    <div>
+                      <label className="block text-[10px] text-slate-400 mb-1">رسوم التأسيس الثابتة</label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={pricingCfg.installationRules.baseSetupCostIls}
+                        onChange={(e) =>
+                          updatePricingCfg({
+                            installationRules: {
+                              ...pricingCfg.installationRules,
+                              baseSetupCostIls: Math.max(0, Number(e.target.value) || 0),
+                            },
+                          })
+                        }
+                        className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-white font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] text-slate-400 mb-1">تكلفة لكل kW</label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={pricingCfg.installationRules.costPerKwIls}
+                        onChange={(e) =>
+                          updatePricingCfg({
+                            installationRules: {
+                              ...pricingCfg.installationRules,
+                              costPerKwIls: Math.max(0, Number(e.target.value) || 0),
+                            },
+                          })
+                        }
+                        className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-white font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] text-slate-400 mb-1">تكلفة لكل لوح</label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={pricingCfg.installationRules.costPerPanelIls}
+                        onChange={(e) =>
+                          updatePricingCfg({
+                            installationRules: {
+                              ...pricingCfg.installationRules,
+                              costPerPanelIls: Math.max(0, Number(e.target.value) || 0),
+                            },
+                          })
+                        }
+                        className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-white font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] text-slate-400 mb-1">تكلفة لكل بطارية</label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={pricingCfg.installationRules.costPerBatteryIls}
+                        onChange={(e) =>
+                          updatePricingCfg({
+                            installationRules: {
+                              ...pricingCfg.installationRules,
+                              costPerBatteryIls: Math.max(0, Number(e.target.value) || 0),
+                            },
+                          })
+                        }
+                        className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-white font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] text-slate-400 mb-1">متر الكابل (₪)</label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={pricingCfg.installationRules.cableCostPerMeterIls}
+                        onChange={(e) =>
+                          updatePricingCfg({
+                            installationRules: {
+                              ...pricingCfg.installationRules,
+                              cableCostPerMeterIls: Math.max(0, Number(e.target.value) || 0),
+                            },
+                          })
+                        }
+                        className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-white font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] text-slate-400 mb-1">كم النقل (₪)</label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={pricingCfg.installationRules.transportCostPerKmIls}
+                        onChange={(e) =>
+                          updatePricingCfg({
+                            installationRules: {
+                              ...pricingCfg.installationRules,
+                              transportCostPerKmIls: Math.max(0, Number(e.target.value) || 0),
+                            },
+                          })
+                        }
+                        className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-white font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] text-slate-400 mb-1">معامل السطح</label>
+                      <input
+                        type="number"
+                        min={0.5}
+                        step="0.05"
+                        value={pricingCfg.installationRules.roofMultiplier}
+                        onChange={(e) =>
+                          updatePricingCfg({
+                            installationRules: {
+                              ...pricingCfg.installationRules,
+                              roofMultiplier: Math.max(0.5, Number(e.target.value) || 1),
+                            },
+                          })
+                        }
+                        className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-white font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] text-slate-400 mb-1">معامل الأرضي</label>
+                      <input
+                        type="number"
+                        min={0.5}
+                        step="0.05"
+                        value={pricingCfg.installationRules.groundMultiplier}
+                        onChange={(e) =>
+                          updatePricingCfg({
+                            installationRules: {
+                              ...pricingCfg.installationRules,
+                              groundMultiplier: Math.max(0.5, Number(e.target.value) || 1.25),
+                            },
+                          })
+                        }
+                        className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-white font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] text-slate-400 mb-1">معامل التعقيد العالي</label>
+                      <input
+                        type="number"
+                        min={1}
+                        step="0.05"
+                        value={pricingCfg.installationRules.highComplexityMultiplier}
+                        onChange={(e) =>
+                          updatePricingCfg({
+                            installationRules: {
+                              ...pricingCfg.installationRules,
+                              highComplexityMultiplier: Math.max(1, Number(e.target.value) || 1.2),
+                            },
+                          })
+                        }
+                        className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-white font-mono"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Role Pricing Permissions Matrix */}
+              <div className="space-y-2 text-xs">
+                <h4 className="font-bold text-white">صلاحيات التسعير والخصومات والسرية المالية حسب الدور</h4>
+                <div className="overflow-x-auto border border-slate-800 rounded-xl bg-slate-950/60">
+                  <table className="w-full text-right text-[11px]">
+                    <thead className="bg-slate-900 text-slate-300 border-b border-slate-800">
+                      <tr>
+                        <th className="p-2.5">الدور</th>
+                        <th className="p-2.5 text-center">عرض التكلفة والربح</th>
+                        <th className="p-2.5 text-center">تغيير طريقة التسعير</th>
+                        <th className="p-2.5 text-center">تجاوز الحد الأدنى</th>
+                        <th className="p-2.5 text-center">اعتماد الاستثناءات</th>
+                        <th className="p-2.5 text-center">أقصى خصم (%)</th>
+                        <th className="p-2.5 text-center">أقصى تخفيض يدوي (%)</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800">
+                      <tr className="bg-slate-900/40 text-emerald-300 font-bold">
+                        <td className="p-2.5">المدير العام (Super Admin)</td>
+                        <td className="p-2.5 text-center">✓</td>
+                        <td className="p-2.5 text-center">✓</td>
+                        <td className="p-2.5 text-center">✓</td>
+                        <td className="p-2.5 text-center">✓</td>
+                        <td className="p-2.5 text-center font-mono">100%</td>
+                        <td className="p-2.5 text-center font-mono">100%</td>
+                      </tr>
+                      {editableRoles.map(({ role, label }) => {
+                        const rp =
+                          pricingCfg.rolePermissions[role] ||
+                          DEFAULT_COMPANY_PRICING_SETTINGS.rolePermissions[role]!;
+                        const isReadOnlyRole = role === 'viewer' || role === 'user';
+                        const updateRolePerm = (patch: Partial<typeof rp>) => {
+                          updatePricingCfg({
+                            rolePermissions: {
+                              ...pricingCfg.rolePermissions,
+                              [role]: { ...rp, ...patch },
+                            },
+                          });
+                        };
+                        return (
+                          <tr key={role} className="hover:bg-slate-800/30">
+                            <td className="p-2.5 font-semibold text-slate-200">{label}</td>
+                            <td className="p-2.5 text-center">
+                              <input
+                                type="checkbox"
+                                disabled={isReadOnlyRole}
+                                checked={isReadOnlyRole ? false : rp.canViewCostsAndProfit}
+                                onChange={(e) => updateRolePerm({ canViewCostsAndProfit: e.target.checked })}
+                                className="w-4 h-4 accent-amber-500 disabled:opacity-40"
+                              />
+                            </td>
+                            <td className="p-2.5 text-center">
+                              <input
+                                type="checkbox"
+                                disabled={isReadOnlyRole}
+                                checked={isReadOnlyRole ? false : rp.canChangePricingMethod}
+                                onChange={(e) => updateRolePerm({ canChangePricingMethod: e.target.checked })}
+                                className="w-4 h-4 accent-amber-500 disabled:opacity-40"
+                              />
+                            </td>
+                            <td className="p-2.5 text-center">
+                              <input
+                                type="checkbox"
+                                disabled={isReadOnlyRole}
+                                checked={isReadOnlyRole ? false : rp.canOverrideMinPrice}
+                                onChange={(e) => updateRolePerm({ canOverrideMinPrice: e.target.checked })}
+                                className="w-4 h-4 accent-amber-500 disabled:opacity-40"
+                              />
+                            </td>
+                            <td className="p-2.5 text-center">
+                              <input
+                                type="checkbox"
+                                disabled={isReadOnlyRole}
+                                checked={isReadOnlyRole ? false : rp.canApproveExceptions}
+                                onChange={(e) => updateRolePerm({ canApproveExceptions: e.target.checked })}
+                                className="w-4 h-4 accent-amber-500 disabled:opacity-40"
+                              />
+                            </td>
+                            <td className="p-2.5 text-center">
+                              <input
+                                type="number"
+                                min={0}
+                                max={100}
+                                value={rp.maxDiscountPercent}
+                                onChange={(e) =>
+                                  updateRolePerm({
+                                    maxDiscountPercent: Math.max(0, Math.min(100, Number(e.target.value) || 0)),
+                                  })
+                                }
+                                className="w-16 text-center bg-slate-900 border border-slate-700 rounded px-1.5 py-1 font-mono text-white"
+                              />
+                            </td>
+                            <td className="p-2.5 text-center">
+                              <input
+                                type="number"
+                                min={0}
+                                max={100}
+                                value={rp.maxManualReductionPercent}
+                                onChange={(e) =>
+                                  updateRolePerm({
+                                    maxManualReductionPercent: Math.max(
+                                      0,
+                                      Math.min(100, Number(e.target.value) || 0)
+                                    ),
+                                  })
+                                }
+                                className="w-16 text-center bg-slate-900 border border-slate-700 rounded px-1.5 py-1 font-mono text-white"
+                              />
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
 
         {/* 5. Environment & Session Status */}
         <div className="lg:col-span-2 bg-slate-900/90 rounded-2xl p-6 border border-slate-800 shadow-lg space-y-4">

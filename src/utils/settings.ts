@@ -1,5 +1,6 @@
 import { AppSettings, Currency, OfficialCurrencyCode } from '../types';
 import { COMPANY_INFO } from '../mockData';
+import { DEFAULT_COMPANY_PRICING_SETTINGS } from '../services/pricingEngine';
 
 export const APP_SETTINGS_STORAGE_KEY = 'rawafid_app_settings_v1';
 
@@ -34,6 +35,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   convertDisplayByRate: true,
   theme: 'light',
   expiryAlertWindowDays: 30,
+  pricingConfig: DEFAULT_COMPANY_PRICING_SETTINGS,
 };
 
 export function loadAppSettings(): AppSettings {

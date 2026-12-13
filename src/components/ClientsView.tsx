@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   CheckRecord,
   Client,
+  CustomerPricingTier,
   DailySale,
   Invoice,
   Project,
@@ -49,6 +50,14 @@ interface ClientsViewProps {
   onAddClient: (client: Client) => void;
   onUpdateClient: (client: Client) => void;
 }
+
+const CLIENT_PRICING_TIER_LABELS: Record<CustomerPricingTier, string> = {
+  retail: 'تجزئة (قياسي)',
+  contractor: 'مقاول / فني',
+  wholesale: 'جملة / تاجر',
+  large_project: 'مشاريع كبرى',
+  repeat: 'عميل متكرر',
+};
 
 interface ClientStatementLine {
   id: string;
@@ -111,6 +120,8 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
     notes: '',
     balance: 0,
     clientType: 'commercial' as Client['clientType'],
+    pricingTier: 'retail' as CustomerPricingTier,
+    customDiscountPercent: 0,
   });
 
   const handleOpenAdd = () => {
@@ -125,6 +136,8 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
       notes: '',
       balance: 0,
       clientType: 'commercial',
+      pricingTier: 'retail',
+      customDiscountPercent: 0,
     });
     setIsModalOpen(true);
   };
@@ -141,6 +154,8 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
       notes: client.notes || '',
       balance: convertFromIls(client.balance),
       clientType: client.clientType,
+      pricingTier: client.pricingTier || 'retail',
+      customDiscountPercent: client.customDiscountPercent || 0,
     });
     setIsModalOpen(true);
   };
@@ -171,6 +186,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
     }
 
     const balanceIls = convertToIls(Number(formData.balance) || 0);
+    const customDisc = Math.max(0, Math.min(60, Number(formData.customDiscountPercent) || 0));
     if (editingClient) {
       onUpdateClient({
         ...editingClient,
@@ -182,6 +198,8 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
         notes: formData.notes.trim() || undefined,
         balance: balanceIls,
         clientType: formData.clientType,
+        pricingTier: formData.pricingTier,
+        customDiscountPercent: customDisc > 0 ? customDisc : undefined,
       });
     } else {
       const newClient: Client = {
@@ -194,6 +212,8 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
         notes: formData.notes.trim() || undefined,
         balance: balanceIls,
         clientType: formData.clientType,
+        pricingTier: formData.pricingTier,
+        customDiscountPercent: customDisc > 0 ? customDisc : undefined,
       };
       onAddClient(newClient);
     }
@@ -459,13 +479,25 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                 <div className="space-y-3">
                   <div className="flex items-start justify-between">
                     <div>
-                      <span className="text-[11px] font-semibold text-amber-400">
-                        {client.clientType === 'commercial'
-                          ? 'تجاري'
-                          : client.clientType === 'residential'
-                            ? 'سكني'
-                            : 'صناعي / زراعي'}
-                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[11px] font-semibold text-amber-400">
+                          {client.clientType === 'commercial'
+                            ? 'تجاري'
+                            : client.clientType === 'residential'
+                              ? 'سكني'
+                              : 'صناعي / زراعي'}
+                        </span>
+                        {client.pricingTier && client.pricingTier !== 'retail' && (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-sky-500/15 border border-sky-500/30 text-sky-300">
+                            {CLIENT_PRICING_TIER_LABELS[client.pricingTier]}
+                          </span>
+                        )}
+                        {typeof client.customDiscountPercent === 'number' && client.customDiscountPercent > 0 && (
+                          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-mono">
+                            خصم {client.customDiscountPercent}%
+                          </span>
+                        )}
+                      </div>
                       <h3 className="font-bold text-white text-base mt-1">{client.name}</h3>
                     </div>
                     <button
@@ -859,6 +891,40 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                   className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white"
                   placeholder="المدينة - الحي"
                 />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-slate-300 font-medium mb-1">شريحة التسعير (Pricing Tier)</label>
+                  <select
+                    value={formData.pricingTier}
+                    onChange={(e) =>
+                      setFormData({ ...formData, pricingTier: e.target.value as CustomerPricingTier })
+                    }
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white"
+                  >
+                    {(Object.keys(CLIENT_PRICING_TIER_LABELS) as CustomerPricingTier[]).map((tierKey) => (
+                      <option key={tierKey} value={tierKey}>
+                        {CLIENT_PRICING_TIER_LABELS[tierKey]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-slate-300 font-medium mb-1">نسبة خصم مخصصة (%)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={60}
+                    step="0.5"
+                    value={formData.customDiscountPercent}
+                    onChange={(e) =>
+                      setFormData({ ...formData, customDiscountPercent: Number(e.target.value) })
+                    }
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-emerald-300 font-mono"
+                    placeholder="0"
+                  />
+                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3">

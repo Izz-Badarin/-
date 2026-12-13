@@ -186,7 +186,15 @@ function serializeErpDocForFirestore(
     if (typeof clean.barcode === 'string' && clean.barcode.trim()) meta.bc = clean.barcode.trim().slice(0, 100);
     if (typeof clean.wholesalePrice === 'number' && Number.isFinite(clean.wholesalePrice)) meta.wp = clean.wholesalePrice;
     if (typeof clean.minSellingPrice === 'number' && Number.isFinite(clean.minSellingPrice)) meta.msp = clean.minSellingPrice;
+    if (typeof clean.recommendedSellingPrice === 'number' && Number.isFinite(clean.recommendedSellingPrice)) meta.rsp = clean.recommendedSellingPrice;
+    if (typeof clean.standardSellingPrice === 'number' && Number.isFinite(clean.standardSellingPrice)) meta.ssp = clean.standardSellingPrice;
     if (typeof clean.defaultDiscountPercent === 'number' && Number.isFinite(clean.defaultDiscountPercent)) meta.ddp = clean.defaultDiscountPercent;
+    if (typeof clean.costCurrency === 'string' && clean.costCurrency) meta.cc = clean.costCurrency;
+    if (typeof clean.exchangeRateAtPurchase === 'number' && Number.isFinite(clean.exchangeRateAtPurchase)) meta.fxp = clean.exchangeRateAtPurchase;
+    if (typeof clean.supplierPurchasePrice === 'number' && Number.isFinite(clean.supplierPurchasePrice)) meta.spp = clean.supplierPurchasePrice;
+    if (clean.landedCostBreakdown && typeof clean.landedCostBreakdown === 'object') meta.lcb = clean.landedCostBreakdown;
+    if (typeof clean.pricingRuleMethod === 'string' && clean.pricingRuleMethod) meta.prm = clean.pricingRuleMethod;
+    if (typeof clean.pricingRulePercent === 'number' && Number.isFinite(clean.pricingRulePercent)) meta.prp = clean.pricingRulePercent;
     if (Array.isArray(clean.variants) && clean.variants.length > 0) meta.var = clean.variants.slice(0, 25);
     if (useLegacySchema) {
       if (typeof clean.supplierId === 'string' && clean.supplierId.trim()) {
@@ -217,7 +225,15 @@ function serializeErpDocForFirestore(
     delete clean.barcode;
     delete clean.wholesalePrice;
     delete clean.minSellingPrice;
+    delete clean.recommendedSellingPrice;
+    delete clean.standardSellingPrice;
     delete clean.defaultDiscountPercent;
+    delete clean.costCurrency;
+    delete clean.exchangeRateAtPurchase;
+    delete clean.supplierPurchasePrice;
+    delete clean.landedCostBreakdown;
+    delete clean.pricingRuleMethod;
+    delete clean.pricingRulePercent;
     delete clean.variants;
   }
 
@@ -225,12 +241,16 @@ function serializeErpDocForFirestore(
     const meta: Record<string, unknown> = {};
     if (typeof clean.taxNumber === 'string' && clean.taxNumber.trim()) meta.tax = clean.taxNumber.trim().slice(0, 80);
     if (typeof clean.notes === 'string' && clean.notes.trim()) meta.nt = clean.notes.trim().slice(0, 1000);
+    if (typeof clean.pricingTier === 'string' && clean.pricingTier) meta.pt = clean.pricingTier;
+    if (typeof clean.customDiscountPercent === 'number' && Number.isFinite(clean.customDiscountPercent)) meta.cdp = clean.customDiscountPercent;
     if (Array.isArray(clean.attachments) && clean.attachments.length > 0) meta.att = clean.attachments.slice(0, 10);
     if (Object.keys(meta).length > 0 || typeof clean.address === 'string') {
       clean.address = packMetaIntoTextField(clean.address || '', meta);
     }
     delete clean.taxNumber;
     delete clean.notes;
+    delete clean.pricingTier;
+    delete clean.customDiscountPercent;
     delete clean.attachments;
   }
 
@@ -376,6 +396,51 @@ function serializeErpDocForFirestore(
     if (clean.documentLang === 'en' || clean.documentLang === 'ar') {
       meta.dlang = clean.documentLang;
     }
+    if (typeof clean.pricingMethod === 'string' && clean.pricingMethod) {
+      meta.pm = clean.pricingMethod;
+    }
+    if (typeof clean.targetProfitPercent === 'number' && Number.isFinite(clean.targetProfitPercent)) {
+      meta.tpp = clean.targetProfitPercent;
+    }
+    if (typeof clean.appliedPricingRuleSource === 'string' && clean.appliedPricingRuleSource) {
+      meta.prs = clean.appliedPricingRuleSource;
+    }
+    if (typeof clean.customerPricingTier === 'string' && clean.customerPricingTier) {
+      meta.cpt = clean.customerPricingTier;
+    }
+    if (typeof clean.projectRulePercent === 'number' && Number.isFinite(clean.projectRulePercent)) {
+      meta.prp = clean.projectRulePercent;
+    }
+    if (typeof clean.projectRuleMethod === 'string' && clean.projectRuleMethod) {
+      meta.prm = clean.projectRuleMethod;
+    }
+    if (typeof clean.approvalStatus === 'string' && clean.approvalStatus) {
+      meta.as = clean.approvalStatus;
+    }
+    if (typeof clean.approvalRequestedBy === 'string' && clean.approvalRequestedBy) {
+      meta.arb = clean.approvalRequestedBy.slice(0, 140);
+    }
+    if (typeof clean.approvalRequestedAt === 'string' && clean.approvalRequestedAt) {
+      meta.ara = clean.approvalRequestedAt.slice(0, 64);
+    }
+    if (typeof clean.approvalReason === 'string' && clean.approvalReason.trim()) {
+      meta.ar = clean.approvalReason.trim().slice(0, 600);
+    }
+    if (typeof clean.rejectionReason === 'string' && clean.rejectionReason.trim()) {
+      meta.rr = clean.rejectionReason.trim().slice(0, 600);
+    }
+    if (typeof clean.lockedExchangeRate === 'number' && Number.isFinite(clean.lockedExchangeRate)) {
+      meta.fxLock = clean.lockedExchangeRate;
+    }
+    if (clean.pricingCompliance && typeof clean.pricingCompliance === 'object') {
+      meta.pc = clean.pricingCompliance;
+    }
+    if (clean.roiAssumptions && typeof clean.roiAssumptions === 'object') {
+      meta.roi = clean.roiAssumptions;
+    }
+    if (typeof clean.salesRep === 'string' && clean.salesRep.trim()) {
+      meta.srep = clean.salesRep.trim().slice(0, 120);
+    }
     clean.notes = packMetaIntoTextField(clean.notes, meta);
     delete clean.status;
     delete clean.assignedEngineer;
@@ -416,6 +481,21 @@ function serializeErpDocForFirestore(
     delete clean.groups;
     delete clean.internalNotes;
     delete clean.documentLang;
+    delete clean.pricingMethod;
+    delete clean.targetProfitPercent;
+    delete clean.appliedPricingRuleSource;
+    delete clean.customerPricingTier;
+    delete clean.projectRulePercent;
+    delete clean.projectRuleMethod;
+    delete clean.approvalStatus;
+    delete clean.approvalRequestedBy;
+    delete clean.approvalRequestedAt;
+    delete clean.approvalReason;
+    delete clean.rejectionReason;
+    delete clean.lockedExchangeRate;
+    delete clean.pricingCompliance;
+    delete clean.roiAssumptions;
+    delete clean.salesRep;
   }
 
   // Map domain string ISO fields away from Firestore server Timestamp fields
@@ -486,7 +566,15 @@ function deserializeErpDocFromFirestore<T>(
     if (typeof meta.bc === 'string') copy.barcode = meta.bc;
     if (typeof meta.wp === 'number') copy.wholesalePrice = meta.wp;
     if (typeof meta.msp === 'number') copy.minSellingPrice = meta.msp;
+    if (typeof meta.rsp === 'number') copy.recommendedSellingPrice = meta.rsp;
+    if (typeof meta.ssp === 'number') copy.standardSellingPrice = meta.ssp;
     if (typeof meta.ddp === 'number') copy.defaultDiscountPercent = meta.ddp;
+    if (typeof meta.cc === 'string') copy.costCurrency = meta.cc;
+    if (typeof meta.fxp === 'number') copy.exchangeRateAtPurchase = meta.fxp;
+    if (typeof meta.spp === 'number') copy.supplierPurchasePrice = meta.spp;
+    if (meta.lcb && typeof meta.lcb === 'object') copy.landedCostBreakdown = meta.lcb;
+    if (typeof meta.prm === 'string') copy.pricingRuleMethod = meta.prm;
+    if (typeof meta.prp === 'number') copy.pricingRulePercent = meta.prp;
     if (Array.isArray(meta.var)) copy.variants = meta.var;
     if (typeof meta.sid === 'string' && !copy.supplierId) copy.supplierId = meta.sid;
     if (typeof meta.pp === 'number' && copy.profitPercentage === undefined) copy.profitPercentage = meta.pp;
@@ -499,6 +587,8 @@ function deserializeErpDocFromFirestore<T>(
     copy.address = text;
     if (typeof meta.tax === 'string') copy.taxNumber = meta.tax;
     if (typeof meta.nt === 'string') copy.notes = meta.nt;
+    if (typeof meta.pt === 'string') copy.pricingTier = meta.pt;
+    if (typeof meta.cdp === 'number') copy.customDiscountPercent = meta.cdp;
     if (Array.isArray(meta.att)) copy.attachments = meta.att;
   }
 
@@ -560,6 +650,21 @@ function deserializeErpDocFromFirestore<T>(
     if (Array.isArray(meta.grps)) copy.groups = meta.grps;
     if (typeof meta.inotes === 'string') copy.internalNotes = meta.inotes;
     if (meta.dlang === 'en' || meta.dlang === 'ar') copy.documentLang = meta.dlang;
+    if (typeof meta.pm === 'string') copy.pricingMethod = meta.pm;
+    if (typeof meta.tpp === 'number') copy.targetProfitPercent = meta.tpp;
+    if (typeof meta.prs === 'string') copy.appliedPricingRuleSource = meta.prs;
+    if (typeof meta.cpt === 'string') copy.customerPricingTier = meta.cpt;
+    if (typeof meta.prp === 'number') copy.projectRulePercent = meta.prp;
+    if (typeof meta.prm === 'string') copy.projectRuleMethod = meta.prm;
+    if (typeof meta.as === 'string') copy.approvalStatus = meta.as;
+    if (typeof meta.arb === 'string') copy.approvalRequestedBy = meta.arb;
+    if (typeof meta.ara === 'string') copy.approvalRequestedAt = meta.ara;
+    if (typeof meta.ar === 'string') copy.approvalReason = meta.ar;
+    if (typeof meta.rr === 'string') copy.rejectionReason = meta.rr;
+    if (typeof meta.fxLock === 'number') copy.lockedExchangeRate = meta.fxLock;
+    if (meta.pc && typeof meta.pc === 'object') copy.pricingCompliance = meta.pc;
+    if (meta.roi && typeof meta.roi === 'object') copy.roiAssumptions = meta.roi;
+    if (typeof meta.srep === 'string') copy.salesRep = meta.srep;
   }
 
   if (colName === ERP_COLLECTIONS.savedContracts || colName === ERP_COLLECTIONS.quotations) {

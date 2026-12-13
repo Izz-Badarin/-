@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AuditLogRecord,
+  ContractCurrencyCode,
   ContractSupplierDirectoryItem,
   ExcelImportPreviewResult,
   MaintenanceTicket,
+  PricingMethod,
   Product,
   ProductConnectionType,
   ProductStockAvailability,
@@ -37,12 +39,14 @@ import {
   History,
   RotateCcw,
   Copy,
+  Ship,
 } from 'lucide-react';
 import { useAppSettings } from '../contexts/SettingsContext';
 import { useAuth } from '../contexts/AuthContext';
 import { getCategoryFallbackImage } from '../utils/productThumbnails';
 import { isSvgFallbackImage } from '../utils/imageCompress';
 import { autoFetchBestProductImage, ProductImageManager } from './ProductImageManager';
+import { LandedCostCalculatorModal } from './inventory/LandedCostCalculatorModal';
 import {
   computeReservedQtyByProductId,
   getProductAvailability,
@@ -57,6 +61,15 @@ import {
   calculateSellingPriceFromPurchase,
   getDefaultProfitPercentageForCategory,
 } from '../utils/pricingPolicy';
+import {
+  computeMarginPercent,
+  computeMarkupPercent,
+  computeSellingPriceFromCost,
+  getCurrencyExchangeRateToIls,
+  getEffectiveCompanyPricingSettings,
+  getRolePricingPermissions,
+  roundPricingMoney,
+} from '../services/pricingEngine';
 import { AUDIT_OPERATION_LABELS } from '../services/auditService';
 import {
   MATAHT_ALSHAMS_PRODUCTS,
@@ -173,7 +186,9 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     canImportExcel,
     canResetStock,
   } = useAuth();
-  const canViewFinancials = profile?.role !== 'viewer' && profile?.role !== 'user';
+  const rolePricingPerms = getRolePricingPermissions(profile?.role, settings);
+  const canViewFinancials = rolePricingPerms.canViewCostsAndProfit;
+  const companyPricing = getEffectiveCompanyPricingSettings(settings);
 
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
@@ -225,6 +240,8 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
 
   const [editReason, setEditReason] = useState('');
   const [formValidationError, setFormValidationError] = useState<string | null>(null);
+
+  const [isLandedCostModalOpen, setIsLandedCostModalOpen] = useState(false);
 
   const [bulkFetchStatus, setBulkFetchStatus] = useState<{
     running: boolean;
@@ -282,6 +299,14 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     active: true,
     supplierName: defaultSupplierName,
     supplierPriceDisplay: 350,
+    costCurrency: 'ILS' as ContractCurrencyCode,
+    exchangeRateAtPurchase: 1,
+    supplierPurchasePrice: 350,
+    pricingRuleMethod: companyPricing.defaultMethod as PricingMethod,
+    pricingRulePercent:
+      companyPricing.defaultMethod === 'markup'
+        ? companyPricing.defaultMarkupPercent
+        : companyPricing.defaultMarginPercent,
     connectionType: 'هجين' as ProductConnectionType,
     stockAvailability: 'متوفر' as ProductStockAvailability,
     isPopular: false,
@@ -435,8 +460,17 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     setEditReason('');
     setFormValidationError(null);
     const initCat: Product['category'] = 'panels';
-    const initProfit = getDefaultProfitPercentageForCategory(initCat);
-    const initBuyDisplay = convertFromIls(350);
+    const catRule = companyPricing.categoryRules[initCat];
+    const initMethod: PricingMethod = catRule?.method || companyPricing.defaultMethod;
+    const initProfit =
+      typeof catRule?.percent === 'number'
+        ? catRule.percent
+        : getDefaultProfitPercentageForCategory(initCat);
+    const initBuyIls = 350;
+    const initBuyDisplay = convertFromIls(initBuyIls);
+    const initSellDisplay = convertFromIls(
+      computeSellingPriceFromCost(initBuyIls, initMethod, initProfit)
+    );
     setFormState({
       name: '',
       nameEn: '',
@@ -449,7 +483,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
       specs: '',
       costPriceDisplay: initBuyDisplay,
       profitPercentage: initProfit,
-      sellingPriceDisplay: calculateSellingPriceFromPurchase(initBuyDisplay, initProfit),
+      sellingPriceDisplay: initSellDisplay,
       wholesalePriceDisplay: 0,
       minSellingPriceDisplay: 0,
       defaultDiscountPercent: 0,
@@ -460,6 +494,11 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
       active: true,
       supplierName: forcedSupplierName || defaultSupplierName,
       supplierPriceDisplay: initBuyDisplay,
+      costCurrency: 'ILS',
+      exchangeRateAtPurchase: 1,
+      supplierPurchasePrice: initBuyIls,
+      pricingRuleMethod: initMethod,
+      pricingRulePercent: initProfit,
       connectionType: 'هجين',
       stockAvailability: 'متوفر',
       isPopular: false,
@@ -482,12 +521,23 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     setEditingProduct(prod);
     setEditReason('');
     setFormValidationError(null);
-    const buyDisplay = convertFromIls(prod.supplierPrice || prod.costPrice);
+    const buyIls = prod.supplierPrice || prod.costPrice;
+    const buyDisplay = convertFromIls(buyIls);
     const sellDisplay = convertFromIls(prod.sellingPrice);
+    const ruleMethod: PricingMethod = prod.pricingRuleMethod || companyPricing.defaultMethod;
     const resolvedProfit =
-      typeof prod.profitPercentage === 'number'
-        ? prod.profitPercentage
-        : calculateProfitPercentageFromPrices(prod.supplierPrice || prod.costPrice, prod.sellingPrice);
+      typeof prod.pricingRulePercent === 'number'
+        ? prod.pricingRulePercent
+        : typeof prod.profitPercentage === 'number'
+          ? prod.profitPercentage
+          : ruleMethod === 'margin'
+            ? computeMarginPercent(prod.sellingPrice, buyIls)
+            : computeMarkupPercent(prod.sellingPrice, buyIls);
+    const costCur: ContractCurrencyCode = prod.costCurrency || 'ILS';
+    const fxPurchase =
+      prod.exchangeRateAtPurchase && prod.exchangeRateAtPurchase > 0
+        ? prod.exchangeRateAtPurchase
+        : getCurrencyExchangeRateToIls(costCur, settings);
     setFormState({
       name: prod.name,
       nameEn: prod.nameEn || '',
@@ -511,6 +561,14 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
       active: prod.active !== false,
       supplierName: prod.supplierName,
       supplierPriceDisplay: buyDisplay,
+      costCurrency: costCur,
+      exchangeRateAtPurchase: fxPurchase,
+      supplierPurchasePrice:
+        typeof prod.supplierPurchasePrice === 'number'
+          ? prod.supplierPurchasePrice
+          : roundPricingMoney(buyIls / Math.max(0.01, fxPurchase)),
+      pricingRuleMethod: ruleMethod,
+      pricingRulePercent: resolvedProfit,
       connectionType: resolveConnectionType(prod),
       stockAvailability: resolveStockAvailability(prod),
       isPopular: Boolean(prod.isPopular),
@@ -526,14 +584,23 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     setEditingProduct(null);
     setEditReason('');
     setFormValidationError(null);
-    const buyDisplay = convertFromIls(prod.supplierPrice || prod.costPrice);
+    const buyIls = prod.supplierPrice || prod.costPrice;
+    const buyDisplay = convertFromIls(buyIls);
     const sellDisplay = convertFromIls(prod.sellingPrice);
+    const ruleMethod: PricingMethod = prod.pricingRuleMethod || companyPricing.defaultMethod;
     const resolvedProfit =
-      typeof prod.profitPercentage === 'number'
-        ? prod.profitPercentage
-        : calculateProfitPercentageFromPrices(prod.supplierPrice || prod.costPrice, prod.sellingPrice);
+      typeof prod.pricingRulePercent === 'number'
+        ? prod.pricingRulePercent
+        : typeof prod.profitPercentage === 'number'
+          ? prod.profitPercentage
+          : calculateProfitPercentageFromPrices(buyIls, prod.sellingPrice);
     const baseSku = (prod.sku || '').trim();
     const copySku = baseSku ? `${baseSku}-COPY-${String(products.length + 1).padStart(2, '0')}` : '';
+    const costCur: ContractCurrencyCode = prod.costCurrency || 'ILS';
+    const fxPurchase =
+      prod.exchangeRateAtPurchase && prod.exchangeRateAtPurchase > 0
+        ? prod.exchangeRateAtPurchase
+        : getCurrencyExchangeRateToIls(costCur, settings);
     setFormState({
       name: `${prod.name} (نسخة)`,
       nameEn: prod.nameEn ? `${prod.nameEn} (Copy)` : '',
@@ -557,6 +624,14 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
       active: true,
       supplierName: prod.supplierName,
       supplierPriceDisplay: buyDisplay,
+      costCurrency: costCur,
+      exchangeRateAtPurchase: fxPurchase,
+      supplierPurchasePrice:
+        typeof prod.supplierPurchasePrice === 'number'
+          ? prod.supplierPurchasePrice
+          : roundPricingMoney(buyIls / Math.max(0.01, fxPurchase)),
+      pricingRuleMethod: ruleMethod,
+      pricingRulePercent: resolvedProfit,
       connectionType: resolveConnectionType(prod),
       stockAvailability: resolveStockAvailability(prod),
       isPopular: false,
@@ -715,6 +790,12 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
       ? formState.galleryImages.filter((g) => Boolean(g) && !isSvgFallbackImage(g)).slice(0, 6)
       : [];
 
+    const recSellIls = computeSellingPriceFromCost(
+      costPriceIls,
+      formState.pricingRuleMethod,
+      Number(formState.pricingRulePercent) || 0
+    );
+
     let savedProduct: Product;
     if (editingProduct && onUpdateProduct) {
       savedProduct = {
@@ -730,6 +811,13 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
         specs: formState.specs.trim() || undefined,
         costPrice: costPriceIls,
         supplierPrice: supplierPriceIls,
+        supplierPurchasePrice: Number(formState.supplierPurchasePrice) || undefined,
+        costCurrency: formState.costCurrency,
+        exchangeRateAtPurchase: Number(formState.exchangeRateAtPurchase) || 1,
+        pricingRuleMethod: formState.pricingRuleMethod,
+        pricingRulePercent: Number(formState.pricingRulePercent) || 0,
+        recommendedSellingPrice: recSellIls,
+        standardSellingPrice: sellingPriceIls,
         profitPercentage: Number(formState.profitPercentage),
         sellingPrice: sellingPriceIls,
         wholesalePrice: wholesalePriceIls,
@@ -765,6 +853,13 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
         specs: formState.specs.trim() || undefined,
         costPrice: costPriceIls,
         supplierPrice: supplierPriceIls,
+        supplierPurchasePrice: Number(formState.supplierPurchasePrice) || undefined,
+        costCurrency: formState.costCurrency,
+        exchangeRateAtPurchase: Number(formState.exchangeRateAtPurchase) || 1,
+        pricingRuleMethod: formState.pricingRuleMethod,
+        pricingRulePercent: Number(formState.pricingRulePercent) || 0,
+        recommendedSellingPrice: recSellIls,
+        standardSellingPrice: sellingPriceIls,
         profitPercentage: Number(formState.profitPercentage),
         sellingPrice: sellingPriceIls,
         wholesalePrice: wholesalePriceIls,
@@ -1020,10 +1115,22 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <div className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs">
-            <span className="text-slate-400">قيمة المخزون (التكلفة): </span>
-            <span className="font-mono font-bold text-emerald-400 tabular-nums">{formatMoney(totalInventoryCostValue)}</span>
-          </div>
+          {canViewFinancials && (
+            <div className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs">
+              <span className="text-slate-400">قيمة المخزون (التكلفة): </span>
+              <span className="font-mono font-bold text-emerald-400 tabular-nums">{formatMoney(totalInventoryCostValue)}</span>
+            </div>
+          )}
+          {canViewFinancials && canEditProductPrices && onUpdateProduct && products.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setIsLandedCostModalOpen(true)}
+              className="px-3.5 py-2.5 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/40 text-sky-300 font-bold text-xs transition flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <Ship className="w-4 h-4" />
+              <span>حاسبة الاستيراد (Landed Cost)</span>
+            </button>
+          )}
           {onSyncMatahtCatalog && (!hasMatahtSupplier || missingMatahtCount > 0) && (
             <button
               type="button"
@@ -2263,7 +2370,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                 />
               </div>
 
-              {/* Supplier & Auto-Pricing Engine */}
+              {/* Supplier & Centralized Pricing Engine */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-950/60 p-3 rounded-xl border border-slate-800">
                 <div>
                   <label className="block text-slate-300 font-medium mb-1">المورد الرئيسي</label>
@@ -2281,57 +2388,184 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                     ))}
                   </datalist>
                 </div>
-                <div>
-                  <label className="block text-slate-300 font-medium mb-1">
-                    سعر الشراء ({currencySymbol})
-                  </label>
-                  <input
-                    type="number"
-                    step="any"
-                    required
-                    disabled={Boolean(editingProduct && !canEditProductPrices)}
-                    value={formState.supplierPriceDisplay}
-                    onChange={(e) => {
-                      const nextBuy = Number(e.target.value);
-                      const autoSell = calculateSellingPriceFromPurchase(
-                        nextBuy,
-                        formState.profitPercentage
-                      );
-                      setFormState({
-                        ...formState,
-                        supplierPriceDisplay: nextBuy,
-                        costPriceDisplay: nextBuy,
-                        sellingPriceDisplay: autoSell,
-                      });
-                    }}
-                    className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white font-mono focus:outline-none disabled:opacity-60"
-                  />
-                </div>
-                <div>
-                  <label className="block text-slate-300 font-medium mb-1">
-                    نسبة الربح التلقائية (%)
-                  </label>
-                  <input
-                    type="number"
-                    step="any"
-                    disabled={!canEditBaseProfitRules}
-                    value={formState.profitPercentage}
-                    onChange={(e) => {
-                      const nextProfit = Number(e.target.value);
-                      const autoSell = calculateSellingPriceFromPurchase(
-                        formState.supplierPriceDisplay,
-                        nextProfit
-                      );
-                      setFormState({
-                        ...formState,
-                        profitPercentage: nextProfit,
-                        sellingPriceDisplay: autoSell,
-                      });
-                    }}
-                    className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sky-300 font-mono focus:outline-none disabled:opacity-60"
-                  />
-                </div>
+                {canViewFinancials && (
+                  <>
+                    <div>
+                      <label className="block text-slate-300 font-medium mb-1">
+                        التكلفة الفعلية بالشيكل / {currencySymbol}
+                      </label>
+                      <input
+                        type="number"
+                        step="any"
+                        required
+                        disabled={Boolean(editingProduct && !canEditProductPrices)}
+                        value={formState.supplierPriceDisplay}
+                        onChange={(e) => {
+                          const nextBuy = Number(e.target.value);
+                          const buyIls = convertToIls(nextBuy);
+                          const autoSellIls = computeSellingPriceFromCost(
+                            buyIls,
+                            formState.pricingRuleMethod,
+                            Number(formState.pricingRulePercent) || 0
+                          );
+                          setFormState({
+                            ...formState,
+                            supplierPriceDisplay: nextBuy,
+                            costPriceDisplay: nextBuy,
+                            sellingPriceDisplay: convertFromIls(autoSellIls),
+                          });
+                        }}
+                        className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white font-mono focus:outline-none disabled:opacity-60"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-300 font-medium mb-1">
+                        قاعدة الربح وطريقة الاحتساب
+                      </label>
+                      <div className="flex gap-1.5">
+                        <select
+                          disabled={!canEditBaseProfitRules || !rolePricingPerms.canChangePricingMethod}
+                          value={formState.pricingRuleMethod}
+                          onChange={(e) => {
+                            const nextMethod = e.target.value as PricingMethod;
+                            const buyIls = convertToIls(Number(formState.supplierPriceDisplay));
+                            const autoSellIls = computeSellingPriceFromCost(
+                              buyIls,
+                              nextMethod,
+                              Number(formState.pricingRulePercent) || 0
+                            );
+                            setFormState({
+                              ...formState,
+                              pricingRuleMethod: nextMethod,
+                              sellingPriceDisplay: convertFromIls(autoSellIls),
+                            });
+                          }}
+                          className="bg-slate-900 border border-slate-700 rounded-xl px-2 py-2 text-[11px] text-white disabled:opacity-60"
+                        >
+                          <option value="margin">Margin</option>
+                          <option value="markup">Markup</option>
+                        </select>
+                        <input
+                          type="number"
+                          step="any"
+                          disabled={!canEditBaseProfitRules}
+                          value={formState.pricingRulePercent}
+                          onChange={(e) => {
+                            const nextProfit = Number(e.target.value);
+                            const buyIls = convertToIls(Number(formState.supplierPriceDisplay));
+                            const autoSellIls = computeSellingPriceFromCost(
+                              buyIls,
+                              formState.pricingRuleMethod,
+                              nextProfit
+                            );
+                            setFormState({
+                              ...formState,
+                              profitPercentage: nextProfit,
+                              pricingRulePercent: nextProfit,
+                              sellingPriceDisplay: convertFromIls(autoSellIls),
+                            });
+                          }}
+                          className="w-full bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-2 text-sky-300 font-mono focus:outline-none disabled:opacity-60"
+                        />
+                      </div>
+                    </div>
+                  </>
+                )}
               </div>
+
+              {canViewFinancials && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-950/40 p-3 rounded-xl border border-slate-800">
+                  <div>
+                    <label className="block text-slate-400 font-medium mb-1">عملة الشراء من المورد</label>
+                    <select
+                      value={formState.costCurrency}
+                      onChange={(e) => {
+                        const nextCur = e.target.value as ContractCurrencyCode;
+                        const nextFx = getCurrencyExchangeRateToIls(nextCur, settings);
+                        const buyIls = roundPricingMoney(
+                          (Number(formState.supplierPurchasePrice) || 0) * nextFx
+                        );
+                        const autoSellIls = computeSellingPriceFromCost(
+                          buyIls,
+                          formState.pricingRuleMethod,
+                          Number(formState.pricingRulePercent) || 0
+                        );
+                        setFormState({
+                          ...formState,
+                          costCurrency: nextCur,
+                          exchangeRateAtPurchase: nextFx,
+                          supplierPriceDisplay: convertFromIls(buyIls),
+                          costPriceDisplay: convertFromIls(buyIls),
+                          sellingPriceDisplay: convertFromIls(autoSellIls),
+                        });
+                      }}
+                      className="w-full bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-2 text-white"
+                    >
+                      <option value="ILS">شيكل (ILS ₪)</option>
+                      <option value="USD">دولار (USD $)</option>
+                      <option value="JOD">دينار (JOD د.أ)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-slate-400 font-medium mb-1">
+                      سعر المورد ({formState.costCurrency})
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      step="any"
+                      value={formState.supplierPurchasePrice}
+                      onChange={(e) => {
+                        const nextPurchase = Math.max(0, Number(e.target.value) || 0);
+                        const fx = formState.costCurrency === 'ILS' ? 1 : formState.exchangeRateAtPurchase || 1;
+                        const buyIls = roundPricingMoney(nextPurchase * fx);
+                        const autoSellIls = computeSellingPriceFromCost(
+                          buyIls,
+                          formState.pricingRuleMethod,
+                          Number(formState.pricingRulePercent) || 0
+                        );
+                        setFormState({
+                          ...formState,
+                          supplierPurchasePrice: nextPurchase,
+                          supplierPriceDisplay: convertFromIls(buyIls),
+                          costPriceDisplay: convertFromIls(buyIls),
+                          sellingPriceDisplay: convertFromIls(autoSellIls),
+                        });
+                      }}
+                      className="w-full bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-2 text-amber-300 font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-400 font-medium mb-1">سعر الصرف وقت الشراء</label>
+                    <input
+                      type="number"
+                      min={0.01}
+                      step="0.01"
+                      disabled={formState.costCurrency === 'ILS'}
+                      value={formState.costCurrency === 'ILS' ? 1 : formState.exchangeRateAtPurchase}
+                      onChange={(e) => {
+                        const nextFx = Math.max(0.01, Number(e.target.value) || 1);
+                        const buyIls = roundPricingMoney(
+                          (Number(formState.supplierPurchasePrice) || 0) * nextFx
+                        );
+                        const autoSellIls = computeSellingPriceFromCost(
+                          buyIls,
+                          formState.pricingRuleMethod,
+                          Number(formState.pricingRulePercent) || 0
+                        );
+                        setFormState({
+                          ...formState,
+                          exchangeRateAtPurchase: nextFx,
+                          supplierPriceDisplay: convertFromIls(buyIls),
+                          costPriceDisplay: convertFromIls(buyIls),
+                          sellingPriceDisplay: convertFromIls(autoSellIls),
+                        });
+                      }}
+                      className="w-full bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-2 text-white font-mono disabled:opacity-50"
+                    />
+                  </div>
+                </div>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
@@ -2347,14 +2581,17 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                     value={formState.sellingPriceDisplay}
                     onChange={(e) => {
                       const nextSell = Number(e.target.value);
-                      const nextProfit = calculateProfitPercentageFromPrices(
-                        formState.supplierPriceDisplay,
-                        nextSell
-                      );
+                      const sellIls = convertToIls(nextSell);
+                      const costIls = convertToIls(Number(formState.supplierPriceDisplay));
+                      const nextPct =
+                        formState.pricingRuleMethod === 'margin'
+                          ? computeMarginPercent(sellIls, costIls)
+                          : computeMarkupPercent(sellIls, costIls);
                       setFormState({
                         ...formState,
                         sellingPriceDisplay: nextSell,
-                        profitPercentage: nextProfit,
+                        profitPercentage: nextPct,
+                        pricingRulePercent: nextPct,
                       });
                     }}
                     className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-emerald-300 font-mono focus:outline-none disabled:opacity-60"
@@ -3022,6 +3259,20 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
             )}
           </div>
         </div>
+      )}
+
+      {/* Batch Landed Cost Calculator Modal */}
+      {isLandedCostModalOpen && canViewFinancials && onUpdateProduct && (
+        <LandedCostCalculatorModal
+          isOpen={isLandedCostModalOpen}
+          onClose={() => setIsLandedCostModalOpen(false)}
+          products={products}
+          onApplyProductsUpdate={(updates) => {
+            updates.forEach(({ product, reason }) => {
+              onUpdateProduct(product, { reason, source: 'manual' });
+            });
+          }}
+        />
       )}
     </div>
   );

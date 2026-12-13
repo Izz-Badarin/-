@@ -51,6 +51,8 @@ import {
 } from '../../services/quotationWorkflow';
 import { loadLocalEnergySettings } from '../../services/energySettingsService';
 import { useAuth } from '../../contexts/AuthContext';
+import { useAppSettings } from '../../contexts/SettingsContext';
+import { getRolePricingPermissions } from '../../services/pricingEngine';
 import { MATAHT_ALSHAMS_PRODUCTS, SHAMS_ALMADA_PRODUCTS } from '../../mockData';
 import { ComparisonOfferCard } from './ComparisonOfferCard';
 
@@ -91,7 +93,8 @@ export const QuickQuotationModal: React.FC<QuickQuotationModalProps> = ({
   onSaveFastQuotation,
 }) => {
   const { profile } = useAuth();
-  const canViewFinancials = profile?.role !== 'viewer' && profile?.role !== 'user';
+  const { settings } = useAppSettings();
+  const canViewFinancials = getRolePricingPermissions(profile?.role, settings).canViewCostsAndProfit;
   const [quoteMode, setQuoteMode] = useState<'single' | 'comparison'>('single');
   const [comparisonOffers, setComparisonOffers] = useState<QuotationComparisonOffer[]>([]);
   const [comparisonWarning, setComparisonWarning] = useState<string | null>(null);

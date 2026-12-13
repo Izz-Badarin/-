@@ -42,6 +42,9 @@
         "ilsPerJod": { "type": "number" },
         "vatRate": { "type": "number" },
         "theme": { "type": "string" },
+        "pricingConfig": { "type": "object", "description": "Centralized solar pricing rules, margin/markup defaults, category rules, customer tier rules, and minimum thresholds" },
+        "pricingPermissions": { "type": "object", "description": "Role-based cost, profit, and override visibility permissions" },
+        "installationCalcRules": { "type": "object", "description": "Configurable installation, mounting, cabling, labor, and transport cost coefficients" },
         "updatedBy": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -320,10 +323,18 @@
       "properties": {
         "id": { "type": "string" },
         "workspaceId": { "type": "string" },
-        "entityType": { "type": "string", "enum": ["product", "price", "inventory", "supplier", "user", "security"] },
+        "entityType": { "type": "string", "enum": ["product", "price", "inventory", "supplier", "user", "security", "quotation"] },
         "entityId": { "type": "string" },
         "entityName": { "type": "string" },
-        "operationType": { "type": "string" },
+        "operationType": {
+          "type": "string",
+          "enum": [
+            "create", "update", "delete", "archive", "price_change", "stock_added",
+            "stock_deducted", "stock_reserved", "reservation_released", "stock_reset",
+            "excel_import", "role_change", "permission_denied", "validation_failed",
+            "pricing_override", "approval_requested", "approval_granted", "approval_rejected"
+          ]
+        },
         "fieldChanged": { "type": "string" },
         "oldValue": { "type": "string" },
         "newValue": { "type": "string" },

@@ -2,6 +2,8 @@ import {
   ComparisonBatteryEntry,
   ComparisonExtraItem,
   ContractCurrencyCode,
+  PricingMethod,
+  PricingRuleSource,
   Product,
   QuotationActivityLog,
   QuotationComparisonOffer,
@@ -18,6 +20,12 @@ import {
   SavedQuotation,
 } from '../types';
 import { initialProducts } from '../mockData';
+import {
+  computeMarginPercent,
+  computeMarkupPercent,
+  computeSellingPriceFromCost,
+  computeSevenStagePricing,
+} from './pricingEngine';
 
 export function roundMoney(value: number): number {
   const num = Number(value);
@@ -28,6 +36,7 @@ export function roundMoney(value: number): number {
 export type NormalizedQuotationStatus =
   | 'draft'
   | 'pending'
+  | 'awaiting_approval'
   | 'sent'
   | 'negotiation'
   | 'accepted'
@@ -114,6 +123,18 @@ export function canConvertQuotationToContract(
       reason: 'انتهت صلاحية عرض السعر. يرجى تجديد الصلاحية عبر إنشاء نسخة جديدة واعتمادها قبل التحويل لعقد.',
     };
   }
+  if (norm === 'awaiting_approval' || q.approvalStatus === 'pending_approval') {
+    return {
+      allowed: false,
+      reason: 'هذا العرض بانتظار موافقة الإدارة على استثناء التسعير أو الحد الأدنى للسعر قبل إمكانية اعتماده أو تحويله لعقد.',
+    };
+  }
+  if (q.pricingCompliance?.requiresApproval && q.approvalStatus !== 'approved') {
+    return {
+      allowed: false,
+      reason: 'يوجد تجاوز في شروط التسعير أو الحد الأدنى للربح ويتطلب موافقة الإدارة قبل التحويل لعقد.',
+    };
+  }
   if (norm !== 'accepted') {
     return {
       allowed: false,
@@ -172,6 +193,14 @@ export const QUOTATION_STATUS_META: Record<NormalizedQuotationStatus, QuotationS
     dotColorClass: 'bg-amber-500',
     badgeClass: 'bg-amber-500/15 text-amber-300 border-amber-500/35',
     columnHeaderClass: 'border-amber-500/35 bg-amber-500/10 text-amber-300',
+  },
+  awaiting_approval: {
+    key: 'awaiting_approval',
+    label: 'بانتظار اعتماد الإدارة',
+    shortLabel: 'بانتظار الاعتماد',
+    dotColorClass: 'bg-amber-600',
+    badgeClass: 'bg-amber-500/15 text-amber-300 border-amber-500/40',
+    columnHeaderClass: 'border-amber-500/40 bg-amber-500/10 text-amber-300',
   },
   sent: {
     key: 'sent',
@@ -234,6 +263,7 @@ export const QUOTATION_STATUS_META: Record<NormalizedQuotationStatus, QuotationS
 export const KANBAN_COLUMNS: NormalizedQuotationStatus[] = [
   'draft',
   'pending',
+  'awaiting_approval',
   'sent',
   'negotiation',
   'accepted',
@@ -246,10 +276,11 @@ export const ALLOWED_QUOTATION_TRANSITIONS: Record<
   NormalizedQuotationStatus,
   NormalizedQuotationStatus[]
 > = {
-  draft: ['pending', 'sent', 'cancelled'],
-  pending: ['sent', 'negotiation', 'accepted', 'rejected', 'expired', 'cancelled'],
-  sent: ['pending', 'negotiation', 'accepted', 'rejected', 'expired', 'cancelled'],
-  negotiation: ['pending', 'accepted', 'rejected', 'expired', 'cancelled'],
+  draft: ['pending', 'awaiting_approval', 'sent', 'cancelled'],
+  pending: ['awaiting_approval', 'sent', 'negotiation', 'accepted', 'rejected', 'expired', 'cancelled'],
+  awaiting_approval: ['pending', 'accepted', 'rejected', 'cancelled'],
+  sent: ['pending', 'awaiting_approval', 'negotiation', 'accepted', 'rejected', 'expired', 'cancelled'],
+  negotiation: ['pending', 'awaiting_approval', 'accepted', 'rejected', 'expired', 'cancelled'],
   accepted: ['converted', 'negotiation', 'cancelled'],
   converted: [],
   rejected: ['pending', 'negotiation', 'cancelled'],
@@ -1596,10 +1627,16 @@ export function normalizeOfferBatteries(
 }
 
 export interface RecalculateSolarOptionHints {
-  editedField?: 'components' | 'discount' | 'profit' | 'finalPrice';
+  editedField?: 'components' | 'discount' | 'profit' | 'finalPrice' | 'pricingRule';
   targetFinalPriceIls?: number;
   targetProfitAmountIls?: number;
   targetDiscountIls?: number;
+  pricingMethod?: PricingMethod;
+  targetProfitPercent?: number;
+  appliedPricingRuleSource?: PricingRuleSource;
+  minAllowedMarginPercent?: number;
+  taxMode?: 'exclusive' | 'inclusive' | 'none';
+  vatRatePercent?: number;
   refreshProductPricesFromInventory?: boolean;
   kwhTariffIls?: number;
 }
@@ -1629,11 +1666,16 @@ export function recalculateSolarOption(
     typeof hints.kwhTariffIls === 'number' && hints.kwhTariffIls > 0
       ? hints.kwhTariffIls
       : DEFAULT_KWH_TARIFF_ILS;
+  const pricingMethod: PricingMethod =
+    hints.pricingMethod || offer.pricingMethod || 'margin';
+  const appliedPricingRuleSource: PricingRuleSource =
+    hints.appliedPricingRuleSource || offer.appliedPricingRuleSource || 'company_default';
 
   // 1. Refresh or resolve panel unit pricing & array kWp
   const panelCount = Math.max(0, Number(offer.panelCount) || 0);
   let panelPowerW = Math.max(100, Number(offer.panelPowerW) || 620);
   let panelUnitPriceIls = Math.max(0, Number(offer.panelUnitPriceIls) || 0);
+  let panelMinSell = 0;
   if (offer.panelProductId) {
     const panelProd = resolveProductByIdOrName(products, offer.panelProductId);
     if (panelProd) {
@@ -1643,6 +1685,7 @@ export function recalculateSolarOption(
       if (!offer.panelPowerW) {
         panelPowerW = parsePanelWattageFromProduct(panelProd, panelPowerW);
       }
+      panelMinSell = Number(panelProd.minSellingPrice) || 0;
     }
   }
   const capacityKw = computeSolarArrayKwp(panelCount, panelPowerW, offer.capacityKw);
@@ -1650,16 +1693,32 @@ export function recalculateSolarOption(
   // 2. Inverter quantity & unit price
   const inverterQty = Math.max(0, Number(offer.inverterQty ?? (offer.inverterLabel ? 1 : 0)) || 0);
   let inverterUnitPriceIls = Math.max(0, Number(offer.inverterUnitPriceIls) || 0);
-  if (offer.inverterProductId && (hints.refreshProductPricesFromInventory || inverterUnitPriceIls <= 0)) {
-    inverterUnitPriceIls = resolveLiveProductSellingPrice(products, offer.inverterProductId, inverterUnitPriceIls);
+  let inverterMinSell = 0;
+  if (offer.inverterProductId) {
+    const invProd = resolveProductByIdOrName(products, offer.inverterProductId);
+    if (invProd) {
+      if (hints.refreshProductPricesFromInventory || inverterUnitPriceIls <= 0) {
+        inverterUnitPriceIls = resolveLiveProductSellingPrice(products, offer.inverterProductId, inverterUnitPriceIls);
+      }
+      inverterMinSell = Number(invProd.minSellingPrice) || 0;
+    }
   }
 
   // 3. Multi-battery entries normalization & live price sync
-  let normalizedBat = normalizeOfferBatteries(offer);
+  const normalizedBat = normalizeOfferBatteries(offer);
+  let batteryMinFloorTotal = 0;
   let batteryEntries: ComparisonBatteryEntry[] = normalizedBat.entries.map((entry) => {
     let unitPrice = Math.max(0, Number(entry.unitPriceIls) || 0);
-    if (entry.productId && (hints.refreshProductPricesFromInventory || unitPrice <= 0)) {
-      unitPrice = resolveLiveProductSellingPrice(products, entry.productId, unitPrice);
+    if (entry.productId) {
+      const batProd = resolveProductByIdOrName(products, entry.productId);
+      if (batProd) {
+        if (hints.refreshProductPricesFromInventory || unitPrice <= 0) {
+          unitPrice = resolveLiveProductSellingPrice(products, entry.productId, unitPrice);
+        }
+        if (batProd.minSellingPrice && batProd.minSellingPrice > 0) {
+          batteryMinFloorTotal += Math.max(0, entry.quantity) * batProd.minSellingPrice;
+        }
+      }
     }
     return {
       ...entry,
@@ -1669,6 +1728,7 @@ export function recalculateSolarOption(
 
   if (offer.batteryType === 'None') {
     batteryEntries = [];
+    batteryMinFloorTotal = 0;
   }
 
   const totalBatteryUnits = roundMoney(batteryEntries.reduce((s, b) => s + b.quantity, 0));
@@ -1716,12 +1776,13 @@ export function recalculateSolarOption(
 
   const panelsCost = panelCount * panelUnitPriceIls;
   const inverterCost = inverterQty * inverterUnitPriceIls;
-  const batteriesCost = batteryEntries.reduce(
+  const batteriesOnlyCost = batteryEntries.reduce(
     (s, b) => s + Math.max(0, b.quantity) * Math.max(0, b.unitPriceIls),
     0
   );
   const bmsCost = bmsCount * bmsUnitPriceIls;
   const cabinetCost = cabinetCount * cabinetUnitPriceIls;
+  const batteriesCost = batteriesOnlyCost + bmsCost + cabinetCost;
   const extraItemsCost = customExtraItems.reduce(
     (s, it) => s + Math.max(0, it.quantity) * Math.max(0, it.unitPriceIls),
     0
@@ -1731,8 +1792,6 @@ export function recalculateSolarOption(
     panelsCost > 0 ||
     inverterCost > 0 ||
     batteriesCost > 0 ||
-    bmsCost > 0 ||
-    cabinetCost > 0 ||
     extraItemsCost > 0;
 
   const ironAndMountingCostIls = Math.max(0, Number(offer.ironAndMountingCostIls) || 0);
@@ -1742,7 +1801,7 @@ export function recalculateSolarOption(
   const additionalCostsIls = Math.max(0, Number(offer.additionalCostsIls) || 0);
 
   const materialsCostIls = hasComponentPricing
-    ? Math.round(panelsCost + inverterCost + batteriesCost + bmsCost + cabinetCost + extraItemsCost)
+    ? Math.round(panelsCost + inverterCost + batteriesCost + extraItemsCost)
     : Math.max(0, Number(offer.materialsCostIls) || 0);
 
   const totalSystemCostIls = Math.round(
@@ -1754,11 +1813,13 @@ export function recalculateSolarOption(
       additionalCostsIls
   );
 
-  // 5. Financial synchronization (10 synchronized metrics)
+  // 5. Financial synchronization using centralized Margin/Markup + 7-stage model
   const prevTotalCost = Number(offer.totalSystemCostIls);
   const prevBeforeDiscount = Number(offer.beforeDiscountPriceIls);
   const prevFinal = Math.max(0, Number(offer.finalPriceIls) || 0);
   const prevDiscount = Math.max(0, Number(offer.discountIls) || 0);
+  const taxMode = hints.taxMode || 'none';
+  const vatRatePercent = typeof hints.vatRatePercent === 'number' ? hints.vatRatePercent : 16;
 
   let discountIls =
     typeof hints.targetDiscountIls === 'number'
@@ -1768,8 +1829,29 @@ export function recalculateSolarOption(
     ? prevBeforeDiscount
     : prevFinal + prevDiscount;
   let finalPriceIls = prevFinal;
+  let targetProfitPercent =
+    typeof hints.targetProfitPercent === 'number'
+      ? hints.targetProfitPercent
+      : offer.targetProfitPercent;
 
-  if (hints.editedField === 'finalPrice' && typeof hints.targetFinalPriceIls === 'number') {
+  if (
+    hints.editedField === 'pricingRule' &&
+    typeof hints.targetProfitPercent === 'number' &&
+    totalSystemCostIls > 0
+  ) {
+    const stage = computeSevenStagePricing({
+      actualCostIls: totalSystemCostIls,
+      method: pricingMethod,
+      targetPercent: hints.targetProfitPercent,
+      discountIls,
+      taxMode,
+      vatRatePercent,
+    });
+    beforeDiscountPriceIls = Math.round(stage.sellingBeforeDiscountIls);
+    discountIls = Math.round(stage.discountIls);
+    finalPriceIls = Math.round(stage.finalCustomerAmountIls);
+    targetProfitPercent = hints.targetProfitPercent;
+  } else if (hints.editedField === 'finalPrice' && typeof hints.targetFinalPriceIls === 'number') {
     finalPriceIls = Math.max(0, Math.round(hints.targetFinalPriceIls));
     beforeDiscountPriceIls = finalPriceIls + discountIls;
   } else if (hints.editedField === 'profit' && typeof hints.targetProfitAmountIls === 'number') {
@@ -1781,27 +1863,76 @@ export function recalculateSolarOption(
     discountIls = Math.min(baseGross, discountIls);
     finalPriceIls = Math.max(0, Math.round(baseGross - discountIls));
   } else {
-    // Component, quantity, or overhead cost edit -> preserve gross profit margin over cost!
+    // Component, quantity, or overhead cost edit
     if (totalSystemCostIls > 0) {
-      const preservedGrossProfit =
-        Number.isFinite(prevTotalCost) && prevTotalCost > 0 && beforeDiscountPriceIls > 0
-          ? Math.max(0, Math.round(beforeDiscountPriceIls - prevTotalCost))
-          : Math.max(0, Number(offer.profitAmountIls) || 0);
-      beforeDiscountPriceIls = Math.round(totalSystemCostIls + preservedGrossProfit);
-      discountIls = Math.min(beforeDiscountPriceIls, discountIls);
-      finalPriceIls = Math.max(0, Math.round(beforeDiscountPriceIls - discountIls));
+      if (
+        typeof hints.targetProfitPercent === 'number' &&
+        hints.targetProfitPercent >= 0 &&
+        offer.pricingMethod
+      ) {
+        const computedGross = computeSellingPriceFromCost(
+          totalSystemCostIls,
+          pricingMethod,
+          hints.targetProfitPercent
+        );
+        beforeDiscountPriceIls = Math.round(computedGross);
+        discountIls = Math.min(beforeDiscountPriceIls, discountIls);
+        finalPriceIls = Math.max(0, Math.round(beforeDiscountPriceIls - discountIls));
+      } else {
+        const preservedGrossProfit =
+          Number.isFinite(prevTotalCost) && prevTotalCost > 0 && beforeDiscountPriceIls > 0
+            ? Math.max(0, Math.round(beforeDiscountPriceIls - prevTotalCost))
+            : Math.max(0, Number(offer.profitAmountIls) || 0);
+        beforeDiscountPriceIls = Math.round(totalSystemCostIls + preservedGrossProfit);
+        discountIls = Math.min(beforeDiscountPriceIls, discountIls);
+        finalPriceIls = Math.max(0, Math.round(beforeDiscountPriceIls - discountIls));
+      }
     } else {
-      // Pure legacy offer with no cost breakdown yet
       beforeDiscountPriceIls = Math.max(0, beforeDiscountPriceIls);
       finalPriceIls = Math.max(0, Math.round(beforeDiscountPriceIls - discountIls));
     }
   }
 
-  const profitAmountIls = Math.round(finalPriceIls - totalSystemCostIls);
-  const profitPercentage =
-    finalPriceIls > 0 ? Number(((profitAmountIls / finalPriceIls) * 100).toFixed(1)) : 0;
+  // Exclude tax from internal company profit when taxMode !== 'none'
+  const netRevenueBeforeTax =
+    taxMode === 'inclusive' && vatRatePercent > 0
+      ? roundMoney(finalPriceIls / (1 + vatRatePercent / 100))
+      : finalPriceIls;
+  const profitAmountIls = Math.round(netRevenueBeforeTax - totalSystemCostIls);
+  const profitPercentage = computeMarginPercent(netRevenueBeforeTax, totalSystemCostIls);
+  const markupPercentage = computeMarkupPercent(netRevenueBeforeTax, totalSystemCostIls);
+
+  const sellingPricePerKwIls =
+    capacityKw > 0 ? roundMoney(finalPriceIls / capacityKw) : 0;
+  const costPerKwIls =
+    capacityKw > 0 ? roundMoney(totalSystemCostIls / capacityKw) : 0;
+
+  // Relevant battery selling price per kWh (falls back to system price/kWh if battery breakdown missing)
+  const batteryCostPerKwhIls =
+    totalBatteryKwh > 0 ? roundMoney(batteriesCost / totalBatteryKwh) : 0;
+  const batteryShareOfMaterials =
+    materialsCostIls > 0 ? batteriesCost / materialsCostIls : 0;
+  const batteryAllocatedSellingIls =
+    batteriesCost > 0 && totalSystemCostIls > 0
+      ? roundMoney(batteriesCost + Math.max(0, profitAmountIls) * batteryShareOfMaterials * (materialsCostIls / totalSystemCostIls))
+      : 0;
+  const batterySellingPricePerKwhIls =
+    totalBatteryKwh > 0
+      ? batteryAllocatedSellingIls > 0
+        ? roundMoney(batteryAllocatedSellingIls / totalBatteryKwh)
+        : roundMoney(finalPriceIls / totalBatteryKwh)
+      : 0;
   const pricePerKwhIls =
     totalBatteryKwh > 0 ? Number((finalPriceIls / totalBatteryKwh).toFixed(1)) : 0;
+
+  const minMarginFloor =
+    typeof hints.minAllowedMarginPercent === 'number'
+      ? computeSellingPriceFromCost(totalSystemCostIls, 'margin', hints.minAllowedMarginPercent)
+      : 0;
+  const componentMinFloor = roundMoney(
+    panelCount * panelMinSell + inverterQty * inverterMinSell + batteryMinFloorTotal
+  );
+  const minSellingPriceIls = roundMoney(Math.max(minMarginFloor, componentMinFloor));
 
   const expectedMonthlyKwh = estimateMonthlyKwhFromPanels(panelCount, panelPowerW, capacityKw);
   const expectedMonthlySavingsIls = Math.round(expectedMonthlyKwh * tariff);
@@ -1847,6 +1978,20 @@ export function recalculateSolarOption(
     totalSystemCostIls,
     profitAmountIls,
     profitPercentage,
+    markupPercentage,
+    pricingMethod,
+    targetProfitPercent:
+      typeof targetProfitPercent === 'number'
+        ? targetProfitPercent
+        : pricingMethod === 'markup'
+          ? markupPercentage
+          : profitPercentage,
+    appliedPricingRuleSource,
+    sellingPricePerKwIls,
+    costPerKwIls,
+    batterySellingPricePerKwhIls,
+    batteryCostPerKwhIls,
+    minSellingPriceIls,
     pricePerKwhIls,
     expectedMonthlyKwh,
     expectedMonthlySavingsIls,
@@ -1854,6 +1999,21 @@ export function recalculateSolarOption(
     discountIls,
     finalPriceIls,
   };
+}
+
+export function computeComparisonOffersBaselineDeltas(
+  offers: QuotationComparisonOffer[]
+): QuotationComparisonOffer[] {
+  if (!offers || offers.length === 0) return [];
+  const baseline = offers.find((o) => o.isRecommended) || offers[0];
+  const baseCost = Number(baseline.totalSystemCostIls) || 0;
+  return offers.map((o) => ({
+    ...o,
+    costDeltaVsBaselineIls:
+      baseCost > 0 && typeof o.totalSystemCostIls === 'number'
+        ? Math.round(o.totalSystemCostIls - baseCost)
+        : 0,
+  }));
 }
 
 export function createOfferFromPreset(

@@ -1531,6 +1531,35 @@ export const QuotationOfficialReportSheet: React.FC<QuotationOfficialReportSheet
                         },
                       },
                       {
+                        label: isEn ? 'Selling Price per kW (kWp)' : 'سعر البيع لكل كيلوواط (kWp)',
+                        render: (o: (typeof chunk)[number]) => {
+                          const perKw =
+                            o.sellingPricePerKwIls ||
+                            (o.capacityKw > 0 ? Math.round(o.finalPriceIls / o.capacityKw) : 0);
+                          return (
+                            <strong style={{ fontFamily: 'monospace', color: '#172B4D' }}>
+                              {perKw > 0 ? `${formatMoney(perKw)} / kWp` : '—'}
+                            </strong>
+                          );
+                        },
+                      },
+                      {
+                        label: isEn ? 'Battery Price per kWh' : 'سعر التخزين لكل kWh',
+                        render: (o: (typeof chunk)[number]) => {
+                          const bm = normalizeOfferBatteries(o);
+                          if (bm.totalKwh <= 0) return <span style={{ color: '#64748b' }}>—</span>;
+                          const perBatKwh =
+                            o.batterySellingPricePerKwhIls ||
+                            o.pricePerKwhIls ||
+                            Math.round(o.finalPriceIls / bm.totalKwh);
+                          return (
+                            <strong style={{ fontFamily: 'monospace', color: '#0369a1' }}>
+                              {formatMoney(perBatKwh)} / kWh
+                            </strong>
+                          );
+                        },
+                      },
+                      {
                         label: isEn ? 'Warranty Coverage' : 'الكفالة المعتمدة',
                         render: (o: (typeof chunk)[number]) => (
                           <span style={{ color: '#047857', fontWeight: 700, fontSize: '9px' }}>

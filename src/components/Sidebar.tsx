@@ -348,9 +348,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onClick={() => handleSelectTab(item.id)}
               className={`relative flex-1 min-h-[44px] py-1 px-1 rounded-xl flex flex-col items-center justify-center gap-0.5 transition ${
                 isActive
-                  ? 'text-amber-400 font-black'
+                  ? 'font-black'
                   : 'text-slate-400 hover:text-slate-200 font-medium'
               }`}
+              style={isActive ? { color: 'var(--t-accent-text)' } : undefined}
             >
               <div className="relative">
                 <Icon className="w-[18px] h-[18px]" />
@@ -364,7 +365,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 {item.label}
               </span>
               {isActive && (
-                <span className="absolute top-0 w-7 h-0.5 rounded-full bg-amber-400" />
+                <span className="absolute top-0 w-7 h-0.5 rounded-full" style={{ backgroundColor: 'var(--t-accent)' }} />
               )}
             </button>
           );
@@ -375,16 +376,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
           onClick={() => onOpenMobileDrawer?.()}
           className={`relative flex-1 min-h-[44px] py-1 px-1 rounded-xl flex flex-col items-center justify-center gap-0.5 transition ${
             isMoreTabActive || mobileDrawerOpen
-              ? 'text-amber-400 font-black'
+              ? 'font-black'
               : 'text-slate-400 hover:text-slate-200 font-medium'
           }`}
+          style={isMoreTabActive || mobileDrawerOpen ? { color: 'var(--t-accent-text)' } : undefined}
         >
           <Menu className="w-[18px] h-[18px]" />
           <span className="text-[10px] leading-none whitespace-nowrap">
             {tr(uiLang, 'المزيد', 'More')}
           </span>
           {isMoreTabActive && (
-            <span className="absolute top-0 w-7 h-0.5 rounded-full bg-amber-400" />
+            <span className="absolute top-0 w-7 h-0.5 rounded-full" style={{ backgroundColor: 'var(--t-accent)' }} />
           )}
         </button>
       </nav>

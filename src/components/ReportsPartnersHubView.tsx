@@ -1,7 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { motion } from 'motion/react';
 import {
   CheckRecord,
+  Client,
   ContractEquipmentItem,
   Currency,
   DailySale,
@@ -18,9 +19,13 @@ import {
 } from '../types';
 import { ReportsView } from './ReportsView';
 import { PartnersView } from './PartnersView';
-import { PieChart, Users } from 'lucide-react';
+import { ProfitabilityDashboardView } from './ProfitabilityDashboardView';
+import { useAuth } from '../contexts/AuthContext';
+import { useAppSettings } from '../contexts/SettingsContext';
+import { getRolePricingPermissions } from '../services/pricingEngine';
+import { BarChart3, PieChart, Users } from 'lucide-react';
 
-export type ReportsSubTab = 'reports' | 'partners';
+export type ReportsSubTab = 'reports' | 'profitability' | 'partners';
 
 interface ReportsPartnersHubViewProps {
   invoices: Invoice[];
@@ -31,6 +36,7 @@ interface ReportsPartnersHubViewProps {
   partnerMovements?: PartnerMovement[];
   journalEntries: JournalEntry[];
   products?: Product[];
+  clients?: Client[];
   suppliers?: Supplier[];
   checks?: CheckRecord[];
   currencies?: Currency[];
@@ -42,6 +48,7 @@ interface ReportsPartnersHubViewProps {
   onDeletePartner?: (partnerId: string) => void;
   onAddPartnerMovement?: (movement: PartnerMovement) => void;
   onDeletePartnerMovement?: (movementId: string) => void;
+  onOpenQuotation?: (quotationId: string) => void;
   initialSubTab?: ReportsSubTab;
   navNonce?: number;
 }
@@ -55,6 +62,7 @@ export const ReportsPartnersHubView: React.FC<ReportsPartnersHubViewProps> = ({
   partnerMovements = [],
   journalEntries,
   products = [],
+  clients = [],
   suppliers = [],
   checks = [],
   currencies = [],
@@ -66,14 +74,26 @@ export const ReportsPartnersHubView: React.FC<ReportsPartnersHubViewProps> = ({
   onDeletePartner,
   onAddPartnerMovement,
   onDeletePartnerMovement,
+  onOpenQuotation,
   initialSubTab = 'reports',
   navNonce = 0,
 }) => {
-  const [subTab, setSubTab] = useState<ReportsSubTab>(initialSubTab);
+  const { profile } = useAuth();
+  const { settings } = useAppSettings();
+  const canViewProfitability = useMemo(
+    () => getRolePricingPermissions(profile?.role, settings).canViewCostsAndProfit,
+    [profile?.role, settings]
+  );
+
+  const [subTab, setSubTab] = useState<ReportsSubTab>(
+    initialSubTab === 'profitability' && !canViewProfitability ? 'reports' : initialSubTab
+  );
 
   useEffect(() => {
-    setSubTab(initialSubTab);
-  }, [initialSubTab, navNonce]);
+    setSubTab(
+      initialSubTab === 'profitability' && !canViewProfitability ? 'reports' : initialSubTab
+    );
+  }, [initialSubTab, navNonce, canViewProfitability]);
 
   const validDailySales = dailySales.filter((s) => s.status !== 'canceled');
   const saleInvNums = new Set(
@@ -94,7 +114,7 @@ export const ReportsPartnersHubView: React.FC<ReportsPartnersHubViewProps> = ({
         <button
           type="button"
           onClick={() => setSubTab('reports')}
-          style={subTab === 'reports' ? { color: 'var(--t-on-accent)' } : undefined}
+          style={subTab === 'reports' ? { color: '#FFFFFF' } : undefined}
           className={`relative px-4 py-2 rounded-xl text-xs font-bold transition-colors flex items-center gap-2 whitespace-nowrap ${
             subTab === 'reports' ? '' : 'text-slate-300 hover:bg-slate-800 hover:text-white'
           }`}
@@ -103,16 +123,38 @@ export const ReportsPartnersHubView: React.FC<ReportsPartnersHubViewProps> = ({
             <motion.span
               layoutId="reports-subtab-pill"
               transition={{ type: 'spring', stiffness: 420, damping: 34 }}
-              className="absolute inset-0 rounded-xl bg-amber-500 shadow-md"
+              className="absolute inset-0 rounded-xl bg-[#2457C5] shadow-md"
             />
           )}
           <PieChart className="relative z-10 w-4 h-4" />
           <span className="relative z-10">التقارير المالية وتصدير البيانات</span>
         </button>
+
+        {canViewProfitability && (
+          <button
+            type="button"
+            onClick={() => setSubTab('profitability')}
+            style={subTab === 'profitability' ? { color: '#FFFFFF' } : undefined}
+            className={`relative px-4 py-2 rounded-xl text-xs font-bold transition-colors flex items-center gap-2 whitespace-nowrap ${
+              subTab === 'profitability' ? '' : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+            }`}
+          >
+            {subTab === 'profitability' && (
+              <motion.span
+                layoutId="reports-subtab-pill"
+                transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                className="absolute inset-0 rounded-xl bg-[#2457C5] shadow-md"
+              />
+            )}
+            <BarChart3 className="relative z-10 w-4 h-4" />
+            <span className="relative z-10">لوحة مراقبة الربحية والهوامش</span>
+          </button>
+        )}
+
         <button
           type="button"
           onClick={() => setSubTab('partners')}
-          style={subTab === 'partners' ? { color: 'var(--t-on-accent)' } : undefined}
+          style={subTab === 'partners' ? { color: '#FFFFFF' } : undefined}
           className={`relative px-4 py-2 rounded-xl text-xs font-bold transition-colors flex items-center gap-2 whitespace-nowrap ${
             subTab === 'partners' ? '' : 'text-slate-300 hover:bg-slate-800 hover:text-white'
           }`}
@@ -121,7 +163,7 @@ export const ReportsPartnersHubView: React.FC<ReportsPartnersHubViewProps> = ({
             <motion.span
               layoutId="reports-subtab-pill"
               transition={{ type: 'spring', stiffness: 420, damping: 34 }}
-              className="absolute inset-0 rounded-xl bg-amber-500 shadow-md"
+              className="absolute inset-0 rounded-xl bg-[#2457C5] shadow-md"
             />
           )}
           <Users className="relative z-10 w-4 h-4" />
@@ -143,6 +185,16 @@ export const ReportsPartnersHubView: React.FC<ReportsPartnersHubViewProps> = ({
           savedContracts={savedContracts}
           savedQuotations={savedQuotations}
           catalog={catalog}
+        />
+      ) : subTab === 'profitability' && canViewProfitability ? (
+        <ProfitabilityDashboardView
+          quotations={savedQuotations}
+          savedContracts={savedContracts}
+          invoices={invoices}
+          dailySales={dailySales}
+          products={products}
+          clients={clients}
+          onOpenQuotation={onOpenQuotation}
         />
       ) : (
         <PartnersView

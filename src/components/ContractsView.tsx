@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { motion } from 'motion/react';
 import {
+  AuditLogRecord,
   CheckRecord,
   Client,
   ContractAccessoryLine,
@@ -118,6 +119,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { useAppSettings } from '../contexts/SettingsContext';
+import { getRolePricingPermissions } from '../services/pricingEngine';
 import { useAuth } from '../contexts/AuthContext';
 import { buildWhatsAppUrl, normalizeWhatsAppPhone } from '../utils/whatsapp';
 import { exportA4PagesToPdf } from '../utils/pdfExport';
@@ -256,6 +258,9 @@ interface ContractsViewProps {
   solarSystems?: SolarSystemPackage[];
   onAddClient?: (client: Client) => void;
   onUpdateClient?: (client: Client) => void;
+  onAppendAuditLog?: (entry: AuditLogRecord) => void;
+  initialFocusQuoteId?: string | null;
+  onClearFocusQuoteId?: () => void;
 }
 
 const EQUIPMENT_CATEGORIES = [
@@ -563,10 +568,13 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
   solarSystems = [],
   onAddClient,
   onUpdateClient,
+  onAppendAuditLog,
+  initialFocusQuoteId,
+  onClearFocusQuoteId,
 }) => {
   const { settings, updateSettings, formatMoney: formatGlobalMoney } = useAppSettings();
   const { profile } = useAuth();
-  const canViewFinancials = profile?.role !== 'viewer' && profile?.role !== 'user';
+  const canViewFinancials = getRolePricingPermissions(profile?.role, settings).canViewCostsAndProfit;
   const [subTab, setSubTab] = useState<ContractsSubTab>(initialSubTab);
   const lastHandledDraftNonceRef = useRef<number | null>(null);
   const cloudSyncDebounceRef = useRef<number | null>(null);
@@ -5201,6 +5209,9 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
           reservedByProductId={reservedByProductId}
           onAddClient={onAddClient}
           onUpdateClient={onUpdateClient}
+          onAppendAuditLog={onAppendAuditLog}
+          initialFocusQuoteId={initialFocusQuoteId}
+          onClearFocusQuoteId={onClearFocusQuoteId}
           onSaveQuotation={(q) => {
             if (onSaveQuotation) {
               onSaveQuotation(q);
@@ -5240,9 +5251,12 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
             const matchingQuotation = draft.quotationId
               ? savedQuotations.find((q) => q.id === draft.quotationId)
               : undefined;
-            if (matchingQuotation && !canConvertQuotationToContract(matchingQuotation, savedContracts)) {
-              showNotice('لا يمكن تحويل عرض السعر في حالته الحالية أو لأنه محول بالفعل لعقد.');
-              return;
+            if (matchingQuotation) {
+              const guard = canConvertQuotationToContract(matchingQuotation, savedContracts);
+              if (!guard.allowed) {
+                showNotice(guard.reason || 'لا يمكن تحويل عرض السعر في حالته الحالية أو لأنه محول بالفعل لعقد.');
+                return;
+              }
             }
 
             const newContractNum = generateUniqueContractNumber(savedContracts);
